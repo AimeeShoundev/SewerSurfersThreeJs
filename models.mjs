@@ -17,7 +17,7 @@ export async function loadModels() {
     if (!mesh.isMesh) return
     if (mesh.material.color.r > .4) {
       mesh.material.color.setHex(0xb4582e)
-      mesh.material.emissive.setHex(0x3c1705)
+      mesh.material.emissive.setHex(0x6b2808)
     }
     for (let node = mesh; node; node = node.parent) nodes.add(node)
   })
@@ -33,16 +33,12 @@ export async function loadModels() {
       if (!mesh.isSkinnedMesh) return
       mesh.frustumCulled = false
       mesh.material.color.setHex(0x482436)
-      mesh.material.emissive.setHex(0x54101c)
+      mesh.material.emissive.setHex(0x932738)
     })
   }
-  const thread = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 4, 0)]),
-    new THREE.LineBasicMaterial({ color: 0xc7ded8, opacity: .58, transparent: true })
-  )
   return {
     roach: roach.scene, center, clip,
-    spider: spider.scene, distant: distant.scene, clips, thread,
+    spider: spider.scene, distant: distant.scene, clips,
     pistol: pistol.scene
   }
 }
@@ -52,6 +48,7 @@ export class AnimatedPest {
     this.models = models
     this.type = type
     this.root = new THREE.Group()
+    this.root.scale.setScalar(.5)
     if (type === 'cockroach') {
       const model = models.roach.clone()
       model.scale.setScalar(3.7)
@@ -60,6 +57,7 @@ export class AnimatedPest {
       this.mixer = new THREE.AnimationMixer(model)
       const action = this.mixer.clipAction(models.clip).play()
       action.time = 2 + distance % 28
+      action.timeScale = 4
     } else {
       this.setSpider(true)
     }
@@ -74,7 +72,7 @@ export class AnimatedPest {
     model.scale.setScalar(1.55)
     model.position.y = -.65
     model.rotation.y = Math.PI
-    this.root.add(model, this.models.thread.clone())
+    this.root.add(model)
     this.mixer = new THREE.AnimationMixer(model)
     this.action = null
   }
@@ -89,7 +87,7 @@ export class AnimatedPest {
   update(ahead, dt) {
     if (this.type === 'spider') {
       if (this.distant && ahead < 26) this.setSpider(false)
-      this.play(ahead > 34 ? 'Idle' : ahead > 20 ? 'Walking' : ahead > 9 ? 'Running' : 'Attack')
+      this.play(ahead > 27 ? 'Walking' : ahead > 8 ? 'Running' : 'Attack')
     }
     this.mixer.update(dt)
   }
@@ -98,7 +96,6 @@ export class AnimatedPest {
     this.age = 0
     if (this.type === 'spider') {
       if (this.distant) this.setSpider(false)
-      this.root.getObjectByProperty('isLine', true)?.removeFromParent()
       this.play('Killed')
       this.action.setLoop(THREE.LoopOnce, 1)
       this.action.clampWhenFinished = true
