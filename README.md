@@ -6,15 +6,17 @@ Run `npm start` in this directory and open [the game](http://127.0.0.1:8047/).
 
 Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. After 15 minutes of active play, the last tunnel opens into daylight.
 
-Each of the six sections lasts about two and a half minutes. Choose a faster board, sharper steering or an extra shield at each waterfall. Graze a trash island for 75 bonus points. A crash resets your combo.
+Each of the six sections lasts about two and a half minutes. Choose a faster board, sharper steering or an extra shield at each waterfall. Steer around trash islands. Contact costs a heart or a shield and resets your combo. A close pass earns 75 bonus points.
 
 Clowns on inner tubes drift ahead of you and throw trash. Shoot them with the water gun before they throw or steer away from the spot they aimed at. A hit costs one heart unless you have a shield. Losing the last heart slows the tube for 2.5 seconds while you recover.
 
-Quiet tunnels give you time to line up shots. Later sections have more rapids, shorter gaps between obstacles and faster throws. A rattling drain can signal a surprise clown attack.
+Quiet tunnels give you time to line up shots. Some drops have sludge waterfalls pouring from the side pipes. Later sections have more rapids, shorter gaps between obstacles and faster throws. A rattling drain can signal a surprise clown attack.
 
-Watch the drains for paper clowns. Shoot their paper bodies or balloons and steer around their hands and strings. At the exit, shoot the Ringmaster three times or ride between its hands.
+Watch the drains for paper clowns. Most take two or three hits in the first half and three or four in the second half. Riders take one more hit. Each shot shows the damage dealt so far. Popping a balloon counts as a hit. The Ringmaster takes six hits in boss tunnels and eight at the exit. You can also ride between its hands.
 
 On touchscreens, hold the left, middle, or right part of the view to steer.
+
+On a WebXR headset, open the HTTPS game page and select Enter VR. Aim with a controller and pull the trigger to shoot. Use the thumbstick to steer, push up to center or down to brake. A or X pauses and resumes. On the upgrade screen, move the stick left, up or right to select an upgrade and pull the trigger to confirm.
 
 Click or tap an enemy to shoot. Space fires at the center of the view. Cockroaches, spiders and mice are worth 10, 20 and 30 points respectively. Consecutive hits multiply those points up to 5×. A miss or more than five seconds between hits resets the combo. Every 10 meters adds one point. The browser saves your personal best.
 

@@ -174,9 +174,15 @@ export class Puppet {
       part.rotation.set(0, 0, 0)
     }
     this.age = 0
+    this.impactTime = -Infinity
+  }
+
+  recoil() {
+    this.impactTime = this.poseTime
   }
 
   pose(t, phase, strength, look, height, reach = 0, target = 0, final = false) {
+    this.poseTime = t
     const [head, , left, right, legL, legR] = this.parts
     const swing = Math.sin(t * 3.5 + phase)
     const twitch = Math.sin(t * 7 + phase) * Math.sin(t * 2 + phase)
@@ -189,7 +195,9 @@ export class Puppet {
     legL.rotation.z = .13 * swing
     legR.rotation.z = -.13 * swing
     this.paper.rotation.y = this.type === 'scribbles' ? .65 * Math.sin(t * 2 + phase) : .07 * twitch
-    this.paper.rotation.z = .045 * swing
+    const impact = 1 - THREE.MathUtils.smoothstep(t - this.impactTime, 0, .22)
+    this.paper.rotation.z = .045 * swing + .19 * impact
+    this.paper.rotation.x = -.24 * impact
     const extension = this.type === 'stretch' || this.type === 'ringmaster' ? 1 + .9 * strength : 1
     left.scale.y = right.scale.y = extension
     legL.scale.y = legR.scale.y = this.type === 'stretch' ? extension : 1

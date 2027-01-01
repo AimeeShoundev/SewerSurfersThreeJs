@@ -11,6 +11,7 @@ import { Obstacles } from './obstacles.mjs'
 import { sectors } from './sectors.mjs'
 import { loadPuppets } from './puppets.mjs'
 import { Clowns } from './clowns.mjs'
+import { VRMode } from './vr.mjs'
 
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), el => [el.id, el]))
 if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
@@ -18,6 +19,7 @@ const keys = new Set()
 const pointers = new Map()
 let world, targets, clowns, obstacles, gun, renderer, audio, master, soundtrack, environment, music, bank
 let escapeTime = 0
+let vr
 let score = new RunScore()
 let lastCombo = 0
 const taps = new Map()
@@ -69,6 +71,7 @@ function startAudio() {
 }
 
 function resize() {
+  if (renderer.xr.isPresenting) return
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5))
   renderer.setSize(innerWidth, innerHeight, false)
   const camera = world.camera
@@ -122,7 +125,7 @@ function start() {
 function rewardTunnel() {
   if (ride.path.route.theme !== 'secret') return
   score.bonus += 500
-  feedback(world.camera.position.clone().add(world.camera.getWorldDirection(new Vector3()).multiplyScalar(8)), 500, 'SECRET TUNNEL!')
+  feedback(world.camera.getWorldPosition(new Vector3()).add(world.camera.getWorldDirection(new Vector3()).multiplyScalar(8)), 500, 'SECRET TUNNEL!')
 }
 
 function pause() {
@@ -176,8 +179,8 @@ window.addEventListener('keydown', event => {
   }
 })
 window.addEventListener('keyup', event => keys.delete(event.code))
-window.addEventListener('blur', pause)
-document.addEventListener('visibilitychange', () => { if (document.hidden) pause() })
+window.addEventListener('blur', () => { if (!vr?.active) pause() })
+document.addEventListener('visibilitychange', () => { if (document.hidden && !vr?.active) pause() })
 
 function steer(event) {
   if (state !== 'playing') return
@@ -210,25 +213,35 @@ function fireAt(event) {
   shoot(2 * event.clientX / innerWidth - 1, 1 - 2 * event.clientY / innerHeight)
 }
 
-function shoot(x, y) {
+const hitLabels = new WeakMap()
+
+function shoot(x, y, controller) {
   if (state !== 'playing') return
   gun.fire(x, y)
   environment?.fire(x)
-  const hit = targets.shoot(x, y, clowns)
+  const hit = targets.shoot(x, y, clowns, controller)
   const enemy = hit?.enemy
-  const award = clowns.active.has(enemy)
+  const clown = clowns.active.has(enemy)
+  const award = clown
     ? clowns.hit(enemy, hit.mesh, ride, score, environment) : score.shot(enemy, ride.time)
   updateHud()
   if (!award) return
-  feedback(enemy.position, award, score.combo >= 5 ? 'CLOWN CHAOS!' : enemy.type === 'twin' ? 'DOUBLE TROUBLE!' : '')
+  feedback(enemy.position, award, clown ? '100%' : '')
   environment?.rewardHit(score.combo, x)
 }
 
 function feedback(origin, award, message = '') {
+  if (vr?.active) {
+    vr.feedback(message, award)
+    return
+  }
   const position = origin.clone().project(world.camera)
+  hitLabels.get(origin)?.remove()
   const label = document.createElement('span')
+  hitLabels.set(origin, label)
   label.textContent = [message, award ? '+' + award : ''].filter(Boolean).join(' ')
-  label.classList.toggle('bonus', score.combo > 1)
+  label.classList.toggle('bonus', score.combo > 1 && award > 0)
+  label.classList.toggle('impact', message.endsWith('%'))
   label.style.left = Math.max(15, Math.min(85, (position.x + 1) * 50)) + '%'
   label.style.top = Math.max(15, Math.min(85, (1 - position.y) * 50)) + '%'
   label.addEventListener('animationend', () => label.remove(), { once: true })
@@ -277,13 +290,15 @@ function showResults() {
 }
 
 function frame(now) {
+  const input = vr?.active ? vr.input() : null
   const dt = Math.max(0, Math.min(.25, (now - lastFrame) / 1000))
   lastFrame = now
   if (state === 'playing') {
     let direction
     for (const key of keys) if (directions.has(key)) direction = directions.get(key)
     for (const value of pointers.values()) direction = value
-    const brake = keys.has('KeyS') || keys.has('ArrowDown')
+    if (input?.direction !== undefined) direction = input.direction
+    const brake = input?.brake || keys.has('KeyS') || keys.has('ArrowDown')
     const sector = ride.sector
     ride.advance(dt, direction ?? 0, direction === 0, brake)
     score.update(ride.distance, ride.time)
@@ -301,8 +316,8 @@ function frame(now) {
   if (state !== 'paused' && state !== 'upgrade') clock += dt
   world.update(ride, clock, state === 'menu', escapeTime)
   gun.update(dt, state === 'playing')
+  if (vr?.active) vr.draw()
   renderer.render(world.scene, world.camera)
-  requestAnimationFrame(frame)
 }
 
 try {
@@ -313,6 +328,9 @@ try {
   obstacles = new Obstacles(world, feedback)
   clowns = new Clowns(world, puppets, feedback)
   gun = new Gun(world.camera, models.pistol)
+  if (navigator.xr?.isSessionSupported) {
+    vr = new VRMode(renderer, world, gun, ui, { state: () => state, start, pause, shoot, resize })
+  }
   // Only the imported standard materials respond to these lights.
   const keyLight = new DirectionalLight(0xffdfb6, 2.2)
   keyLight.position.set(-1, 2, 1)
@@ -321,7 +339,7 @@ try {
   window.addEventListener('resize', resize)
   changeState('menu')
   ui.start.disabled = false
-  requestAnimationFrame(frame)
+  renderer.setAnimationLoop(frame)
 } catch (error) {
   console.error(error)
   ui.start.textContent = 'Unable to load game'

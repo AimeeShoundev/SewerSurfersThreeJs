@@ -6,6 +6,12 @@ import { thrownTrash } from './obstacles.mjs'
 const { clamp, smoothstep } = THREE.MathUtils
 const regular = types.filter(type => type !== 'ringmaster')
 const riders = ['forkhand', 'bucket', 'cart', 'doubleface', 'giggles', 'smiley', 'balloon']
+const heavy = new Set(['cart', 'doubleface', 'stretch', 'smiley', 'balloon'])
+
+function durability(type, sector, riding = false) {
+  if (type === 'ringmaster') return 6
+  return 2 + Number(heavy.has(type)) + Number(riding) + Number(sector >= 3)
+}
 
 // Keep riders, thrown objects and their targets in the same lane coordinates.
 function laneCenter(ride, distance) {
@@ -106,13 +112,13 @@ export class Clowns {
     const add = (type, d, side, size, extra = {}) => {
       const hanging = ['stretch', 'twin', 'ringmaster'].includes(type)
       list.push({ type, d, side, size, hanging, phase: random() * 6.28, position: new THREE.Vector3(),
-        hp: type === 'ringmaster' ? 3 : 1, ...extra })
+        hp: durability(type, path.sector), ...extra })
     }
     if (!path.fork) {
       if (!path.start) {
         add('peekaboo', 54, -1, 3.1)
       } else {
-        const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .38 + path.sector * .07
+        const chance = theme === 'clown' ? .8 : theme === 'mystery' ? .6 : .28 + path.sector * .05
         const calm = path.route.pace < .9
         const surprise = !calm && theme !== 'boss' && random() < .12 + path.sector * .035
         if (surprise) {
@@ -121,9 +127,9 @@ export class Clowns {
         }
         const first = theme === 'boss' ? 'ringmaster' : theme === 'treasure' ? 'balloon'
           : theme === 'secret' ? 'smiley' : regular[Math.floor(random() * regular.length)]
-        const start = 24 + random() * 24
-        for (let d = start; d < path.route.length - 12; d += 21 + random() * (calm ? 130 : 92 - path.sector * 7)) {
-          if (list.some(enemy => Math.abs(d - enemy.d) < 25)) continue
+        const start = 36 + random() * 28
+        for (let d = start; d < path.route.length - 12; d += 90 + random() * (calm ? 125 : 90 - path.sector * 6)) {
+          if (list.some(enemy => Math.abs(d - enemy.d) < 90)) continue
           if ((d === start && ['boss', 'treasure', 'secret'].includes(theme)) || random() < chance) {
             const type = d === start ? first : regular[Math.floor(random() * regular.length)]
             const side = random() < .5 ? 1 : -1
@@ -136,10 +142,6 @@ export class Clowns {
               add(type, d, -side, size, { decoy: !decoy, phase: list.at(-1).phase })
             } else {
               add(type, d, side, size, extra)
-              if (type === 'ringmaster') {
-                add('giggles', d + 6, -side, 2.1)
-                add('peekaboo', d + 10, side, 2.4)
-              }
             }
           }
         }
@@ -150,11 +152,13 @@ export class Clowns {
   }
 
   spawn(enemy) {
+    enemy.maxHp ??= enemy.hp
     const model = this.pool.get(enemy.type)?.pop() ?? new Puppet(this.art, enemy.type)
     model.reset(enemy.size, enemy.hanging)
     if (enemy.riding && !model.tube) {
       model.tube = this.world.tube.clone()
       model.tube.scale.setScalar(.39)
+      model.tube.traverse(mesh => { mesh.userData.skipShot = true })
       model.tube.position.y = -.45
       model.root.add(model.tube)
     }
@@ -184,17 +188,18 @@ export class Clowns {
       return
     }
     if (this.rider?.defeated) this.rider = null
-    if (!this.rider && !ride.path.fork && !ride.path.terminal && ride.time >= this.nextChase) {
+    const canChase = ride.path.start && !ride.path.fork && !ride.path.terminal && ride.path.route.theme !== 'boss'
+    if (canChase && !this.rider && !this.active.size && ride.time >= this.nextChase) {
       const random = generator(ride.path.route.seed ^ 0x1b732)
-      const type = !ride.path.start ? 'forkhand' : riders[Math.floor(random() * riders.length)]
+      const type = !this.nextChase ? 'forkhand' : riders[Math.floor(random() * riders.length)]
       this.rider = {
-        type, riding: true, size: 3.25, hp: 1, age: 0, side: random() < .5 ? -1 : 1,
+        type, riding: true, size: 3.25, hp: durability(type, ride.sector, true), age: 0, side: random() < .5 ? -1 : 1,
         phase: random() * 6.28, position: new THREE.Vector3(), throws: 0,
-        interval: 3.2 - ride.sector * .12, nextThrow: !ride.path.start ? 1.8 : 2.3
+        interval: 3.2 - ride.sector * .12, nextThrow: 2.3
       }
       this.spawn(this.rider)
       audio?.clownSound(type, this.rider.side)
-      this.nextChase = ride.time + 18 + random() * 16 - ride.sector * 1.2
+      this.nextChase = ride.time + 29 + random() * 18 - ride.sector * 1.2
     }
     const enemy = this.rider
     if (!enemy) return
@@ -209,8 +214,8 @@ export class Clowns {
       return
     }
     const frame = aheadOf(ride, lead)
-    const sway = Math.sin(t * 1.15 + enemy.phase)
-    const x = enemy.side * .95 + sway * .68
+    const sway = Math.sin(t * (1.45 + ride.sector * .12) + enemy.phase)
+    const x = enemy.side * .7 + sway * 1.45
     const distance = ride.distance + lead
     const wave = .29 * Math.sin(distance * .33 - ride.time * 4) + .13 * Math.sin(distance * .7 - ride.time * 6)
     enemy.y = waterLevel + 1.55 + wave
@@ -233,7 +238,8 @@ export class Clowns {
       junk.scale.setScalar(1 - smoothstep(untilThrow, .78, 1))
       junk.rotation.copy(model.root.rotation)
       if (untilThrow <= 0) {
-        this.flight = { junk, lead, x, target: clamp(offset, -3, 3), age: 0, origin: junk.position.clone() }
+        const prediction = ride.path.fork ? 0 : clamp(ride.velocity * ride.sector * .03, -1.2, 1.2)
+        this.flight = { junk, lead, x, target: clamp(offset + prediction, -3, 3), age: 0, origin: junk.position.clone() }
         enemy.lastThrow = t
         enemy.nextThrow += enemy.interval
         enemy.throws++
@@ -316,7 +322,7 @@ export class Clowns {
     } else if (type === 'ringmaster') {
       x = 0
       y = enemy.final ? 2.65 : 1.3
-      strength = enemy.final ? .95 + .18 * swing : .55 + .3 * swing + .15 * (3 - enemy.hp)
+      strength = enemy.final ? .95 + .18 * swing : .55 + .3 * swing + .075 * (enemy.maxHp - enemy.hp)
     } else if (type === 'stretch') {
       strength = close * .7 + .3 + .12 * swing
       y = .25
@@ -360,11 +366,13 @@ export class Clowns {
       const list = this.forPath(path)
       if (path.terminal && !list.some(e => e.final)) {
         list.push({ type: 'ringmaster', final: true, d: path.route.length - 4, side: 1,
-          phase: 0, size: 6, hp: 3, hanging: true, position: new THREE.Vector3() })
+          phase: 0, size: 6, hp: 8, hanging: true, position: new THREE.Vector3() })
       }
       for (const enemy of list) {
         let ahead = path.start + enemy.d - ride.distance
         if (enemy.defeated || ahead < -3 || ahead > 92 || visible.size >= 14) continue
+        // Skip encounters already overtaken during a chase.
+        if (!enemy.model && enemy.type !== 'ringmaster' && (this.rider || ahead < 18)) continue
         if (path === ride.path && !enemy.final && enemy.type !== 'peekaboo' && ahead > 5) {
           // A drifting puppet keeps pace partway down the passage. Leave
           // room at the fork and limit travel so it can still be overtaken.
@@ -411,20 +419,23 @@ export class Clowns {
   }
 
   hit(enemy, mesh, ride, score, audio) {
+    if (enemy.defeated) return 0
     if (enemy.decoy) {
       score.shot(null, ride.time)
       this.feedback(enemy.position, 0, 'DECOY!')
       return 0
     }
     if (mesh.userData.balloon) {
+      if (!mesh.visible) return 0
       mesh.visible = false
       audio?.clownSound('pop', enemy.side)
       score.bonus += 25
       this.feedback(mesh.getWorldPosition(new THREE.Vector3()), 25, 'BALLOON BUSTER!')
-      if (enemy.model.balloons.some(b => b.visible)) return score.shot(enemy, ride.time, false)
     }
     if (--enemy.hp > 0) {
-      this.feedback(enemy.position, 0, 'RINGMASTER ' + enemy.hp)
+      enemy.model.recoil()
+      const damage = Math.round(100 * (1 - enemy.hp / enemy.maxHp))
+      this.feedback(enemy.position, 0, damage + '%')
       return score.shot(enemy, ride.time, false)
     }
     const award = score.shot(enemy, ride.time)

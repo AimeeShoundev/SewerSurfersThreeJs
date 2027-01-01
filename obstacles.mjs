@@ -87,7 +87,7 @@ export class Obstacles {
       for (let d = first; d < route.length - 18; d += spacing + random() * 32) {
         const side = random() < .5 ? -1 : 1
         const size = .85 + random() * .27
-        const x = side * (2.1 - sector * .12 + random() * .48)
+        const x = side * (path.start ? 2.1 - sector * .12 + random() * .48 : 1.8)
         items.push({ type: 'trash', hazard: true, d, x, size, phase: random() * Math.PI * 2, passed: false })
       }
     }
@@ -121,13 +121,30 @@ export class Obstacles {
     root.rotateY(.35 * Math.sin(time * .7))
   }
 
-  cross(item, ride, score) {
-    item.passed = true
-    const gap = Math.abs(ride.offset - item.x) - (1.4 * item.size + .45)
+  cross(item, ride, score, ahead) {
+    // Sweep the tube rim across the island's elliptical footprint. This
+    // catches a glancing hit even if a slow frame skips the island center.
+    const width = 1.4 * item.size + 1.11
+    const length = 1.85 * item.size + 1.11
+    const x = (ride.offset - item.x) / width
+    const z = ahead / length
+    const dx = x - (item.lastX ?? x)
+    const dz = z - (item.lastZ ?? z)
+    const movement = dx * dx + dz * dz
+    const t = movement ? THREE.MathUtils.clamp((x * dx + z * dz) / movement, 0, 1) : 0
+    const gap = (Math.hypot(x - t * dx, z - t * dz) - 1) * width
+    item.lastX = x
+    item.lastZ = z
+    item.closest = Math.min(item.closest ?? Infinity, gap)
     if (gap <= 0) {
-      const hit = score.crash(ride, -Math.sign(item.x || ride.offset))
-      if (hit) this.feedback(item.root.position, 0, 'HIT!')
-    } else if (gap < .55) {
+      item.passed = true
+      const shielded = ride.shields > 0
+      const hit = score.crash(ride, Math.sign(x) || -Math.sign(item.x))
+      if (hit) this.feedback(item.root.position, 0, '−1 ♥')
+      else if (shielded && !ride.shields) this.feedback(item.root.position, 0, 'SHIELD!')
+    } else if (ahead <= -length) {
+      item.passed = true
+      if (item.closest >= .55) return
       score.nearMisses++
       score.bonus += 75
       this.feedback(item.root.position, 75, 'NEAR MISS!')
@@ -138,16 +155,12 @@ export class Obstacles {
     const visible = new Set()
     if (!ride.finished) for (const path of [ride.path, ...ride.next]) {
       for (const item of this.forPath(path)) {
-        if (item.passed) continue
         const ahead = path.start + item.d - ride.distance
-        if (ahead > 90 || ahead < -15) continue
+        if (ahead > 90 || ahead < -15 || (item.passed && ahead < -4)) continue
         if (!item.root) this.spawn(item)
         this.animate(item, path, ride)
-        if (ahead <= 0 && path === ride.path) {
-          this.cross(item, ride, score)
-          if (!this.active.has(item)) this.release(item)
-        }
-        else visible.add(item)
+        if (!item.passed && path === ride.path) this.cross(item, ride, score, ahead)
+        visible.add(item)
       }
     }
     for (const item of this.active) if (!visible.has(item)) this.release(item)

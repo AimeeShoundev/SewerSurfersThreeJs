@@ -3,18 +3,19 @@ import { branchTheme, sectionSeconds, sectors } from './sectors.mjs'
 
 export const radius = 4.6
 export const waterLevel = -2.6
-export const speedMultiplier = 1.75
+export const speedMultiplier = 1.6
 export const runDuration = sectionSeconds * sectors.length
 const { clamp, lerp, smoothstep } = MathUtils
 
 function setCurrent(route, sector, fall) {
   const random = generator(route.seed ^ 0x5a8ce)
   const roll = random()
-  route.fall = fall
   const calm = route.theme === 'treasure' || route.theme === 'secret' || roll < .23
   const rough = !calm && roll > .8 - sector * .04
+  route.fall = fall || (!calm && random() < .22 + sector * .025)
+  route.sludge = route.fall && (fall || random() < .62)
   route.pace = calm ? .77 : rough ? 1.12 : .96
-  if (!fall && rough && route.length > 115) route.rapids = 38
+  if (!route.fall && rough && route.length > 115) route.rapids = 38
 }
 
 export function generator(seed) {

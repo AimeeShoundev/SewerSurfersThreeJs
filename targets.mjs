@@ -118,9 +118,14 @@ export class Targets {
     this.active = visible
   }
 
-  shoot(x, y, clowns) {
+  shoot(x, y, clowns, controller) {
     const { camera, sections } = this.world
-    this.ray.setFromCamera({ x, y }, camera)
+    if (controller) {
+      controller.updateWorldMatrix(true, false)
+      this.ray.camera = camera
+      this.ray.ray.origin.setFromMatrixPosition(controller.matrixWorld)
+      this.ray.ray.direction.set(0, 0, -1).transformDirection(controller.matrixWorld)
+    } else this.ray.setFromCamera({ x, y }, camera)
     let nearest = null
     let distance = Infinity
     let mesh
@@ -128,7 +133,7 @@ export class Targets {
       if (!enemy.object.visible) continue
       const hit = this.ray.intersectObject(enemy.object).find(item => {
         const object = item.object
-        if (!object.isMesh || !object.visible || !object.parent.visible) return false
+        if (!object.isMesh || !object.visible || !object.parent.visible || object.userData.skipShot) return false
         return !object.material.userData.contains || object.material.userData.contains(item.uv)
       })
       if (!hit || hit.distance >= distance) continue

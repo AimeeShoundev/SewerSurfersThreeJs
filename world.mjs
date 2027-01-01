@@ -228,6 +228,7 @@ export async function loadMaterials() {
       return ring
     }),
     water: surface(0xffffff, 0, textures[3], true),
+    sludge: sludgeMaterial(textures[3]),
     rust: surface(0xa9532e), steel: surface(0x737d77), dark: surface(0x15201e),
     lamp: surface(0xffce86, 4), ultraviolet: surface(0x843eff, 3),
     lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
@@ -395,11 +396,55 @@ class Section extends THREE.Group {
   }
 }
 
+function sludgeMaterial(noise) {
+  return new THREE.ShaderMaterial({
+    uniforms: { clock: uniforms.clock, noiseMap: { value: noise } },
+    side: THREE.DoubleSide,
+    vertexShader: `
+      varying vec2 flowUV;
+      void main() {
+        flowUV = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 flowUV;
+      uniform float clock;
+      uniform sampler2D noiseMap;
+      void main() {
+        vec2 p = flowUV;
+        float flow = texture2D(noiseMap, vec2(p.x * 1.6, p.y * .48 - clock * .8)).r;
+        float streak = texture2D(noiseMap, vec2(p.x * 4. + flow * .22, p.y * .27 - clock * 1.1)).r;
+        float edge = min(p.x, 1. - p.x);
+        if (edge < .12 * (1. - flow) || streak < .22) discard;
+        vec3 color = mix(vec3(.09,.045,.012), vec3(.24,.34,.035), flow);
+        color += vec3(.36,.33,.09) * smoothstep(.6,.98,streak);
+        color += vec3(.4,.39,.18) * smoothstep(.75,1.,p.y) * flow;
+        gl_FragColor = vec4(color, 1.);
+        #include <colorspace_fragment>
+      }`
+  })
+}
+
+function sludgeFall(section, frame, side, m) {
+  const lip = point(frame, side * 2.95, 2.45)
+  section.pipe(m.rust, point(frame, side * 4.35, 2.45), lip, .76)
+  section.grid(m.sludge, 12, 16, (r, c) => {
+    const t = r / 12
+    const across = c / 8 - 1
+    const x = side * (2.95 - .85 * (1 - (1 - t) ** 3) + .17 * across ** 2)
+    return point(frame, x, 2.45 - t * 5.35, across * (.65 + t * .55))
+  }, (r, c) => [c / 16, r / 12])
+}
+
 function decorate(section, path, start, end, m) {
   const random = generator(path.route.seed + start)
   const style = passageLights(path)
   for (let i = start + 1; i <= end; i++) {
     const frame = path.frames[i], previous = path.frames[i - 1]
+    if (path.route.sludge && (i === 17 || i === 31)) {
+      const side = path.route.seed % 2 ? 1 : -1
+      sludgeFall(section, frame, i === 17 ? side : -side, m)
+    }
     for (const side of [-1, 1]) {
       const a = point(previous, side * (radius * previous.width - .44), 1.36)
       const b = point(frame, side * (radius * frame.width - .44), 1.36)
@@ -671,6 +716,7 @@ export class World {
   }
 
   update(ride, time, menu, escapeTime = 0) {
+    const viewRig = this.vrRig ?? this.camera
     const position = ride.position - (ride.finished ? 8 : 0)
     const frame = ride.path.sample(position)
     const showExit = ride.path.terminal && ride.path.route.length - position < 60
@@ -695,22 +741,22 @@ export class World {
     const bob = .29 * Math.sin(ride.distance * .33 - time * 4) + .13 * Math.sin(ride.distance * .7 - time * 6)
     const shake = Math.max(0, ride.shakeUntil - ride.time)
     const height = 1.42
-    this.camera.position.copy(point(frame, ride.offset + shake * .48 * Math.cos(time * 62), waterLevel + height + bob))
+    viewRig.position.copy(point(frame, ride.offset + shake * .48 * Math.cos(time * 62), waterLevel + height + bob))
     if (ride.finished) {
-      this.camera.position.copy(point(ride.path.frames.at(-1), ride.offset, waterLevel + 1.42, escapeTime * 14 - 8))
+      viewRig.position.copy(point(ride.path.frames.at(-1), ride.offset, waterLevel + 1.42, escapeTime * 14 - 8))
       this.scene.background.set(0xa6ddff)
     } else this.scene.background.set(0x030f13)
     const view = rotation(frame)
-    view.x -= .16 + (target.pitch - frame.pitch) * .35
+    view.x -= this.vrRig ? 0 : .16 + (target.pitch - frame.pitch) * .35
     if (ride.finished) view.x = -ride.path.frames.at(-1).pitch + .07
     view.y -= turn * .46 + ride.velocity * .004
-    view.z = bank + shake * .23 * Math.sin(time * 55)
+    view.z = this.vrRig ? 0 : bank + shake * .23 * Math.sin(time * 55)
     const dt = time - (this.lastTime ?? time)
     this.lastTime = time
     const follow = ride.time === 0 || ride.finished ? 1 : 1 - Math.exp(-dt * 34)
-    this.camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
+    viewRig.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
     this.tube.position.set(0, -1.02, -.17)
-    this.tube.rotation.set(.157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
+    this.tube.rotation.set(this.vrRig ? 0 : .157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
     this.tube.visible = !menu
     this.bubble.visible = !menu && !ride.finished && ride.shields > 0
     this.bubble.position.set(0, -.7, -.2)

@@ -226,6 +226,14 @@ export class Gun {
     this.direction = new THREE.Vector3()
   }
 
+  hold(controller) {
+    const parent = controller ?? this.camera
+    parent.add(this.root, this.jet)
+    this.jet.visible = false
+    this.root.quaternion.identity()
+    this.aim.set(0, 0)
+  }
+
   fire(x, y) {
     this.aim.set(x, y)
     this.recoil = 1
@@ -242,17 +250,24 @@ export class Gun {
     }
     if (!this.justFired) this.recoil = Math.max(0, this.recoil - dt * 6)
     this.justFired = false
-    const height = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
-    const width = height * this.camera.aspect
-    this.root.position.set(Math.min(.24, width * .28), -.38 * height, -.47 + .055 * this.recoil)
-    this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
-    this.direction.sub(this.root.position).normalize()
-    this.root.quaternion.setFromUnitVectors(this.forward, this.direction)
+    const held = this.root.parent !== this.camera
+    if (held) {
+      this.root.position.set(0, -.11, .08)
+      this.root.quaternion.identity()
+    } else {
+      const height = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
+      const width = height * this.camera.aspect
+      this.root.position.set(Math.min(.24, width * .28), -.38 * height, -.47 + .055 * this.recoil)
+      this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
+      this.direction.sub(this.root.position).normalize()
+      this.root.quaternion.setFromUnitVectors(this.forward, this.direction)
+    }
     this.root.rotateX(.045 * this.recoil)
     if (this.jet.visible) {
       const age = this.jet.material.uniforms.age
       this.jet.position.copy(this.muzzle).applyQuaternion(this.root.quaternion).add(this.root.position)
-      this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
+      if (held) this.direction.copy(this.forward)
+      else this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
       this.direction.normalize().multiplyScalar(14).sub(this.jet.position)
       this.jet.scale.z = this.direction.length()
       this.jet.quaternion.setFromUnitVectors(this.forward, this.direction.normalize())
