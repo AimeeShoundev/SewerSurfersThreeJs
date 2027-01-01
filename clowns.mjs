@@ -1,8 +1,24 @@
 import * as THREE from './vendor/three.module.min.js'
 import { generator, point, radius, rotation, waterLevel } from './ride.mjs'
 import { Puppet, types } from './puppets.mjs'
+import { thrownTrash } from './obstacles.mjs'
 
 const { clamp, smoothstep } = THREE.MathUtils
+
+// Keep riders, thrown objects and their targets in the same lane coordinates.
+function laneCenter(ride, distance) {
+  if (!ride.path.fork) return 0
+  return radius * (2 * ride.lane + 1 - ride.next.length) * smoothstep(distance, 8, 43)
+}
+
+function aheadOf(ride, lead) {
+  const d = ride.position + lead
+  const length = ride.path.route.length
+  if (d > length && ride.next.length) return ride.next[ride.lane].sample(d - length)
+  const frame = ride.path.sample(d)
+  if (ride.path.fork) frame.center = point(frame, laneCenter(ride, d), 0)
+  return frame
+}
 
 const rim = new THREE.TorusGeometry(1.55, .16, 8, 36)
 const hole = new THREE.CircleGeometry(1.53, 36)
@@ -74,6 +90,10 @@ export class Clowns {
     this.active = new Set()
     this.falling = new Set()
     this.scraps = new Scraps(world.scene)
+    this.trash = [0, 1, 2].map(thrownTrash)
+    this.rider = null
+    this.flight = null
+    this.nextChase = 0
   }
 
   forPath(path) {
@@ -89,14 +109,21 @@ export class Clowns {
     if (!path.fork) {
       if (!path.start) {
         add('peekaboo', 35, -1, 3.1)
-        add('giggles', 72, 1, 3.4)
       } else {
-        const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .42 + path.sector * .05
+        const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .38 + path.sector * .07
+        const calm = path.route.pace < .9
+        const surprise = !calm && theme !== 'boss' && random() < .12 + path.sector * .035
+        if (surprise) {
+          const d = 32 + random() * (path.route.length - 48)
+          add('peekaboo', d, random() < .5 ? -1 : 1, 4.1, { surprise: true })
+        }
         const first = theme === 'boss' ? 'ringmaster' : theme === 'treasure' ? 'balloon'
           : theme === 'secret' ? 'smiley' : types[Math.floor(random() * 7)]
-        for (let d = 34; d < path.route.length - 12; d += 43 + random() * 52) {
-          if (d === 34 && ['boss', 'treasure', 'secret'].includes(theme) || random() < chance) {
-            const type = d === 34 ? first : types[Math.floor(random() * 7)]
+        const start = 24 + random() * 24
+        for (let d = start; d < path.route.length - 12; d += 21 + random() * (calm ? 130 : 92 - path.sector * 7)) {
+          if (list.some(enemy => Math.abs(d - enemy.d) < 25)) continue
+          if ((d === start && ['boss', 'treasure', 'secret'].includes(theme)) || random() < chance) {
+            const type = d === start ? first : types[Math.floor(random() * 7)]
             const side = random() < .5 ? 1 : -1
             const size = type === 'ringmaster' ? 5.4 : 2.65 + random() * 1.5
             const soggy = type !== 'peekaboo' && random() < .15
@@ -129,6 +156,13 @@ export class Clowns {
   spawn(enemy) {
     const model = this.pool.get(enemy.type)?.pop() ?? new Puppet(this.art, enemy.type)
     model.reset(enemy.size, enemy.hanging, enemy.boat)
+    if (enemy.riding && !model.tube) {
+      model.tube = this.world.tube.clone()
+      model.tube.scale.setScalar(.39)
+      model.tube.position.y = -.45
+      model.root.add(model.tube)
+    }
+    if (model.tube) model.tube.visible = Boolean(enemy.riding)
     enemy.model = model
     enemy.object = model.root
     this.world.scene.add(model.root)
@@ -143,6 +177,97 @@ export class Clowns {
     model.drain?.removeFromParent()
     if (!this.pool.has(model.type)) this.pool.set(model.type, [])
     this.pool.get(model.type).push(model)
+  }
+
+  chase(ride, score, dt, audio) {
+    if (ride.finished) {
+      this.rider = null
+      this.nextChase = 0
+      this.flight = null
+      for (const junk of this.trash) junk.removeFromParent()
+      return
+    }
+    if (this.rider?.defeated) this.rider = null
+    if (!this.rider && !ride.path.fork && !ride.path.terminal && ride.time >= this.nextChase) {
+      const random = generator(ride.path.route.seed ^ 0x1b732)
+      const type = !ride.path.start ? 'giggles' : ['giggles', 'smiley', 'balloon'][Math.floor(random() * 3)]
+      this.rider = {
+        type, riding: true, size: 3.1, hp: 1, age: 0, side: random() < .5 ? -1 : 1,
+        phase: random() * 6.28, position: new THREE.Vector3(), throws: 0
+      }
+      this.spawn(this.rider)
+      audio?.clownSound(type, this.rider.side)
+      this.nextChase = ride.time + 15 + random() * 18 - ride.sector * 1.4
+    }
+    const enemy = this.rider
+    if (!enemy) return
+    enemy.age += dt
+    const t = enemy.age
+    // Match the player's current speed through bends and rapids, then
+    // slow down after the last throw so the tube can be overtaken.
+    const lead = 12 + 19 * (1 - smoothstep(t, 0, 1.6)) - 15 * Math.max(0, t - 6.6)
+    if (lead < -2 || (ride.path.terminal && ride.position + lead > ride.path.route.length - 5)) {
+      if (enemy.throws < 3) this.trash[enemy.throws].removeFromParent()
+      this.rider = null
+      return
+    }
+    const frame = aheadOf(ride, lead)
+    const sway = Math.sin(t * 1.7 + enemy.phase)
+    const x = enemy.side * 1.15 + sway * .85
+    const distance = ride.distance + lead
+    const wave = .29 * Math.sin(distance * .33 - ride.time * 4) + .13 * Math.sin(distance * .7 - ride.time * 6)
+    enemy.y = waterLevel + 1.48 + wave
+    enemy.position.copy(point(frame, x, enemy.y))
+    const model = enemy.model
+    model.root.position.copy(enemy.position)
+    model.root.rotation.copy(rotation(frame))
+    model.root.rotateZ(sway * .1)
+    const offset = ride.offset - laneCenter(ride, ride.position)
+    model.pose(t, enemy.phase, 0, Math.atan2(offset - x, Math.max(1, lead)), enemy.y)
+    const untilThrow = 1.5 + enemy.throws * (2 - ride.sector * .08) - t
+    if (enemy.throws < 3 && untilThrow < .8) {
+      const windup = 1 - smoothstep(untilThrow, .1, .8)
+      const release = 1 - smoothstep(untilThrow, 0, .18)
+      const tip = model.throwPose(enemy.throws % 2 ? -1 : 1, windup, release)
+      const junk = this.trash[enemy.throws]
+      this.world.scene.add(junk)
+      tip.getWorldPosition(junk.position)
+      if (untilThrow <= 0) {
+        this.flight = { junk, lead, x, target: clamp(offset, -3, 3), age: 0, origin: junk.position.clone() }
+        enemy.throws++
+      }
+    }
+    if (lead <= 1 && !enemy.passed) {
+      enemy.passed = true
+      if (Math.abs(offset - x) < (ride.small ? 1.1 : 1.75) && score.crash(ride, -enemy.side)) {
+        this.feedback(enemy.position, 0, 'HIT!')
+      }
+    }
+  }
+
+  updateFlight(ride, score, dt) {
+    const shot = this.flight
+    if (!shot) return
+    shot.age += dt
+    const t = Math.min(1, shot.age / (.92 - ride.sector * .045))
+    const lead = shot.lead * (1 - t)
+    const x = THREE.MathUtils.lerp(shot.x, shot.target, t)
+    const height = 1.05 + 5 * t * (1 - t)
+    const position = point(aheadOf(ride, lead), x, waterLevel + height)
+    shot.junk.position.copy(shot.origin).lerp(position, smoothstep(t, 0, .21))
+    shot.junk.rotation.set(t * 9, t * 6, t * 4)
+    if (t < 1) return
+    const offset = ride.offset - laneCenter(ride, ride.position)
+    const gap = Math.abs(offset - shot.target) - (ride.small ? .61 : 1.05)
+    if (gap <= 0 && score.crash(ride, Math.sign(offset - shot.x))) {
+      this.feedback(shot.junk.position, 0, 'HIT!')
+    } else if (gap > 0 && gap < .55) {
+      score.nearMisses++
+      score.bonus += 75
+      this.feedback(shot.junk.position, 75, 'NEAR MISS!')
+    }
+    shot.junk.removeFromParent()
+    this.flight = null
   }
 
   pose(enemy, path, ride, ahead) {
@@ -164,12 +289,18 @@ export class Clowns {
       model.drain.position.copy(point(frame, side * 3.98, -.66))
       model.drain.rotation.copy(rotation(frame))
       model.drain.rotateY(-side * 1.17)
-      const pop = smoothstep(ahead, 6, 12) * (1 - smoothstep(ahead, 22, 29))
+      const pop = enemy.surprise
+        ? 1 - smoothstep(ahead, enemy.reveal - 5, enemy.reveal)
+        : smoothstep(ahead, 6, 12) * (1 - smoothstep(ahead, 22, 29))
       x = side * (4.1 - pop * 2.55)
       y = -.66 + pop * .5 * swing
       turn = -side * (1 - pop) * 1.17
       model.root.scale.setScalar(enemy.size * (.72 + .28 * pop))
       model.root.visible = pop > .06
+      if (enemy.surprise) {
+        x -= side * pop * .98
+        roll = pop * .21 * swing
+      }
     } else if (type === 'giggles' || type === 'scribbles') {
       const fast = type === 'scribbles'
       const angle = 1.8 * Math.sin(t * (fast ? 5 : 2.4) + Math.sin(t * 5.7)) * side
@@ -224,6 +355,9 @@ export class Clowns {
       }
     }
     const visible = new Set()
+    if (!ride.finished) this.updateFlight(ride, score, dt)
+    this.chase(ride, score, dt, audio)
+    if (this.rider) visible.add(this.rider)
     if (!ride.finished) for (const path of [ride.path, ...ride.next]) {
       const list = this.forPath(path)
       if (path.terminal && !list.some(e => e.final)) {
@@ -235,7 +369,16 @@ export class Clowns {
         if (enemy.defeated || ahead < -3 || ahead > 60 || visible.size >= 10) continue
         if (!enemy.model) {
           this.spawn(enemy)
-          audio?.clownSound(enemy.type, enemy.side)
+          if (enemy.surprise) enemy.reveal = clamp(ride.speed * .85, 24, 48)
+          else audio?.clownSound(enemy.type, enemy.side)
+        }
+        if (enemy.surprise && !enemy.warned && ahead <= enemy.reveal + 8) {
+          enemy.warned = true
+          audio?.clownSound('pipe', enemy.side)
+        }
+        if (enemy.surprise && !enemy.revealed && ahead <= enemy.reveal) {
+          enemy.revealed = true
+          audio?.clownSound('surprise', enemy.side)
         }
         enemy.age = (enemy.age ?? 0) + dt
         this.pose(enemy, path, ride, ahead)
@@ -280,6 +423,7 @@ export class Clowns {
     }
     const award = score.shot(enemy, ride.time)
     enemy.defeated = true
+    if (enemy.riding && enemy.throws < 3) this.trash[enemy.throws].removeFromParent()
     this.active.delete(enemy)
     this.scraps.scatter(enemy.position, enemy.position.y - enemy.y + waterLevel)
     audio?.clownSound('rip', enemy.side)

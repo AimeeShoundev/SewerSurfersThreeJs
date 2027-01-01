@@ -9,7 +9,7 @@ export class RunScore {
   constructor() {
     this.kills = Object.fromEntries(Object.keys(points).map(type => [type, 0]))
     this.health = 3
-    this.streak = this.coins = this.bonus = this.nearMisses = 0
+    this.streak = this.bonus = this.nearMisses = 0
     this.recoverAt = 0
     this.lastDefeat = -Infinity
     this.defeated = new WeakSet()
@@ -39,6 +39,7 @@ export class RunScore {
     }
     this.health--
     this.recoverAt = ride.time + (this.health ? .75 : 2.5)
+    if (!this.health) ride.wipeoutUntil = this.recoverAt
     ride.shakeUntil = ride.time + .26
     ride.shove = direction * 12
     return true
@@ -46,8 +47,7 @@ export class RunScore {
 
   collect(type) {
     this.streak++
-    if (type === 'coin') this.coins++
-    const award = (type === 'gold' ? 250 : type === 'coin' ? 10 : 40) * Math.min(this.streak, 5)
+    const award = (type === 'gold' ? 250 : 40) * Math.min(this.streak, 5)
     this.bonus += award
     return award
   }

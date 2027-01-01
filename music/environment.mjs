@@ -98,6 +98,10 @@ export class AudioEnvironment {
   }
 
   clownSound(type, side) {
+    if (type === 'pipe' || type === 'surprise') {
+      this.effect(type === 'pipe' ? this.pipe : this.laugh, type === 'pipe' ? .21 : .37, side * .8, 1.3)
+      return
+    }
     const sound = type === 'pop' ? this.pop : type === 'rip' ? this.rip
       : type === 'smiley' ? this.whisper : type === 'giggles' || type === 'ringmaster' ? this.laugh : this.rip
     this.effect(sound, type === 'pop' || type === 'rip' ? .45 : .14, side * .8, .78 + this.random() * .5)

@@ -3,9 +3,19 @@ import { branchTheme, sectionSeconds, sectors } from './sectors.mjs'
 
 export const radius = 4.6
 export const waterLevel = -2.6
-export const speedMultiplier = 2
+export const speedMultiplier = 1.75
 export const runDuration = sectionSeconds * sectors.length
 const { clamp, lerp, smoothstep } = MathUtils
+
+function setCurrent(route, sector, fall) {
+  const random = generator(route.seed ^ 0x5a8ce)
+  const roll = random()
+  route.fall = fall
+  const calm = route.theme === 'treasure' || route.theme === 'secret' || roll < .23
+  const rough = !calm && roll > .8 - sector * .04
+  route.pace = calm ? .77 : rough ? 1.12 : .96
+  if (!fall && rough && route.length > 115) route.rapids = 38
+}
 
 export function generator(seed) {
   return () => {
@@ -125,6 +135,7 @@ export class Ride extends EventTarget {
     this.boostUntil = this.shrinkUntil = this.magnetUntil = 0
     this.shove = 0
     this.shakeUntil = 0
+    this.wipeoutUntil = 0
   }
 
   get distance() { return this.path.start + this.position }
@@ -133,7 +144,11 @@ export class Ride extends EventTarget {
     return !this.path.fork && this.position >= start && this.position < start + 42
   }
   get boosting() { return this.rapids || this.time < this.boostUntil }
-  get speed() { return this.flowSpeed * speedMultiplier * (1 + this.board * .08) * (this.boosting ? 2 : 1) }
+  get speed() {
+    const surge = this.boosting ? Math.min(34, this.flowSpeed * 2) : this.flowSpeed
+    const recovery = 1 - .4 * smoothstep(this.wipeoutUntil - this.time, 0, 1)
+    return surge * speedMultiplier * (1 + this.board * .08) * recovery
+  }
   get small() { return this.time < this.shrinkUntil }
   get magnetRange() { return (this.time < this.magnetUntil ? 3.5 : .65) + this.magnet * .48 }
 
@@ -178,12 +193,14 @@ export class Ride extends EventTarget {
     const target = fork ? radius * (2 * this.lane + 1 - this.next.length) : 0
     const lateral = fork ? clamp((target - this.offset) * 4, -15, 15)
       : center ? -this.offset * 5 : steer * 8
-    const lateralTime = dt * (fork ? speedMultiplier : 2)
+    const lateralTime = dt * 2
     this.velocity = lerp(this.velocity, lateral, 1 - Math.exp(-lateralTime * 6))
     this.offset = clamp(this.offset + this.velocity * lateralTime + this.shove * dt, -limit, limit)
     this.shove *= Math.exp(-dt * 5)
-    const current = 15 + 1.8 * Math.sin(this.distance * .09) + 36 * Math.sin(frame.pitch)
-    const desired = (fork ? 13.5 : current) * (brake ? .8 : 1)
+    const pace = this.path.route.pace ?? 1
+    const swell = 1.8 * Math.sin(this.distance * .09) + 1.2 * Math.sin(this.distance * .035)
+    const current = (15 + swell + 29 * Math.sin(frame.pitch)) * pace
+    const desired = (fork ? 12.5 : current) * (brake ? .8 : 1)
     const response = brake ? 3 : desired > this.flowSpeed ? 1.5 : .95
     this.flowSpeed = lerp(this.flowSpeed, desired, 1 - Math.exp(-dt * speedMultiplier * response))
     const remaining = this.path.route.length - this.position
@@ -223,10 +240,7 @@ export class Ride extends EventTarget {
       const sector = Math.min(sectors.length - 1, Math.floor(this.time / sectionSeconds))
       const fall = sector !== this.sector
       this.sector = sector
-      for (const route of this.path.route.exits) {
-        route.fall = fall
-        if (!fall && route.length > 100 && route.seed % 4 === 0) route.rapids = 28
-      }
+      for (const route of this.path.route.exits) setCurrent(route, sector, fall)
     }
     if (fork && this.time < runDuration) {
       this.path.route.exits = [nextFork(this.path.route.seed ^ 0x41a7c, this.junctions)]

@@ -4,7 +4,7 @@ import { assignLayers } from './tunnels.mjs'
 
 const levels = { bass: .82, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36,
   organ: .5, strings: .44, hum: .54, boss: .6 }
-const beatLevels = [.72, .48, .32, .36, .26, .22, .2]
+const beatLevels = [.72, .55, .44, .44, .39, .36, .34]
 const lift = [1, 1.02, 1.04, 1.07, 1.1, 1.12, 1.14]
 const fills = [[0], [0, 3], [0, 3, 7], [0, 2, 5, 7], [0, 2, 3, 7, 10], [0, 2, 3, 7, 10, 12]]
 
@@ -45,8 +45,7 @@ export class MusicManager {
     return Math.max(0, Math.ceil(elapsed * this.song.rate / tick))
   }
 
-  play(buffer, pan, volume) {
-    const index = this.nextTick()
+  play(buffer, pan, volume, index = this.nextTick()) {
     const start = this.epoch + index * tick / this.song.rate
     const source = this.context.createBufferSource()
     source.buffer = buffer
@@ -106,8 +105,9 @@ export class MusicManager {
     const song = reset ? nextSong(voice.route.seed, this.song.rate) : this.song
     const stage = reset ? 0 : this.collected.length
     const beat = createBeat(voice.route.seed, stage, song.order)
+    const index = this.collected.length ? this.nextTick() : 0
     const start = this.collected.length
-      ? this.epoch + this.nextTick() * tick / this.song.rate
+      ? this.epoch + index * tick / this.song.rate
       : this.context.currentTime + .012
     if (reset) {
       // Start the next song on the old grid, with a clean downbeat and
@@ -127,13 +127,15 @@ export class MusicManager {
     if (!stage) {
       this.epoch = start
       const { name, role } = voice
-      voice = this.play(this.bank.get(name), 0, levels[role])
+      voice = this.play(this.bank.get(name), 0, levels[role], 0)
       Object.assign(voice, { name, role })
     } else {
       fade(voice.stereo.pan, 0, start, .08)
       fade(voice.gain.gain, levels[voice.role], start, .035)
     }
-    voice.beat = this.play(beat, 0, beatLevels[stage])
+    // The new beat lands on the same tick as the instrument, even when
+    // the first tunnel starts the song or the previous song fades out.
+    voice.beat = this.play(beat, 0, beatLevels[stage], stage ? index : 0)
     this.collected.push(voice)
     fade(this.mix.gain, lift[stage], start, .14)
     this.fill(Math.min(stage, fills.length - 1), start)

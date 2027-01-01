@@ -112,7 +112,7 @@ export class Puppet {
     this.root.scale.setScalar(size)
     this.paper.scale.setScalar(1)
     this.paper.rotation.set(0, 0, 0)
-    this.strings.visible = hanging
+    this.strings.visible = Boolean(hanging)
     this.boat.visible = Boolean(boat)
     for (const balloon of this.balloons) balloon.visible = true
     for (const part of this.parts) {
@@ -170,6 +170,17 @@ export class Puppet {
       }
     }
     return gap
+  }
+
+  throwPose(side, windup, release) {
+    const index = side < 0 ? 0 : 1
+    const arm = this.parts[2 + index]
+    const hand = this.hands[index]
+    arm.rotation.z = side * (2.55 * windup - 1.65 * release)
+    arm.rotation.x = -1.32 * release
+    hand.rotation.z = side * .18
+    this.paper.rotation.z -= side * (.17 * windup - .24 * release)
+    return this.tips[index]
   }
 
   defeat() {

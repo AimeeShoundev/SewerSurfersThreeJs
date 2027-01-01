@@ -135,6 +135,8 @@ for (const button of ui.upgrades.querySelectorAll('button')) {
     if (state !== 'upgrade') return
     ride.upgrade(button.dataset.upgrade)
     score.health = 3
+    score.recoverAt = 0
+    ride.wipeoutUntil = 0
     start()
   }
 }
@@ -240,8 +242,10 @@ function display(element, value) {
 function updateHud() {
   display(ui.score, String(score.total))
   display(ui.distance, Math.floor(score.distance) + ' m')
-  display(ui.health, '♥'.repeat(score.health) + (ride.shields ? ' ◈' + ride.shields : ''))
-  display(ui.streak, '● ' + score.streak + '×')
+  display(ui.health, '♥'.repeat(score.health) + '♡'.repeat(3 - score.health) + (ride.shields ? ' ◈' + ride.shields : ''))
+  const damaged = ride.shakeUntil > ride.time
+  if (ui.damage.hidden === damaged) ui.damage.hidden = !damaged
+  display(ui.streak, 'Streak ' + score.streak + '×')
   if (ui.streak.hidden !== (score.streak < 2)) ui.streak.hidden = score.streak < 2
   if (ui.speedLines.hidden === ride.boosting) ui.speedLines.hidden = !ride.boosting
   if (score.combo === lastCombo) return
@@ -271,7 +275,6 @@ function showResults() {
   }
   ui.hits.textContent = defeated
   ui.clowns.textContent = defeated - pests
-  ui.coins.textContent = score.coins
   ui.nearMisses.textContent = score.nearMisses
 }
 

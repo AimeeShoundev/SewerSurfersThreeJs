@@ -74,6 +74,24 @@ function grate(root) {
   for (const side of [-1, 1]) part(root, 'box', 0x46555d, [side*3.6,.5,0], [.21,1.1,.21])
 }
 
+export function thrownTrash(kind) {
+  const root = new THREE.Group()
+  if (kind === 0) {
+    part(root, 'tube', 0xe94823, [0,0,0], [.57,.82,.57])
+    for (const y of [-.39,.39]) part(root, 'tube', 0xc9d1c8, [0,y,0], [.6,.08,.6])
+    part(root, 'tube', 0xf2da93, [0,0,0], [.59,.18,.59])
+  } else if (kind === 1) {
+    part(root, 'sphere', 0x253534, [0,0,0], [.88,.76,.79])
+    part(root, 'tooth', 0x38453f, [0,.43,0], [.32,.29,.32]).rotation.z = Math.PI
+    part(root, 'tube', 0xffbe37, [0,.32,0], [.25,.07,.25])
+  } else {
+    part(root, 'box', 0xbc7338, [0,0,0], [.84,.68,.68])
+    part(root, 'box', 0xffcf6e, [0,0,0], [.18,.72,.71])
+    part(root, 'box', 0xece4ca, [.25,.12,.35], [.26,.19,.03])
+  }
+  return root
+}
+
 function trash(root) {
   const random = generator(702)
   part(root, 'sphere', 0x423a23, [0, -.07, 0], [2.8, .45, 3.7])
@@ -112,10 +130,7 @@ function pipe(root) {
 }
 
 function pickup(root, type) {
-  if (type === 'coin') {
-    part(root, 'tube', 0xffb72c, [0,0,0], [.62,.12,.62]).rotation.x = Math.PI / 2
-    part(root, 'tube', 0xffee83, [0,0,.07], [.42,.03,.42]).rotation.x = Math.PI / 2
-  } else if (type === 'gold') {
+  if (type === 'gold') {
     part(root, 'tube', 0xffc72c, [0,0,0], [1,1,1]).rotation.x = Math.PI / 2
     part(root, 'tube', 0x4b3210, [0,0,.51], [.38,.03,.38]).rotation.x = Math.PI / 2
     part(root, 'box', 0xffed81, [.4,-.56,0], [.22,.85,1])
@@ -169,22 +184,29 @@ export class Obstacles {
       items.push({ type, d, x, height, hazard, phase: random() * Math.PI * 2, passed: false })
     }
     if (!path.fork && !path.terminal) {
-      for (let d = path.start ? 42 : 58; d < path.route.length - 12; d += 64 + random() * 38) {
+      const { sector, route } = path
+      const calm = route.pace < .9
+      const spacing = calm ? 125 - sector * 5 : 97 - sector * 9
+      // Leave room to change lanes and keep the fastest part of a drop clear.
+      const first = !path.start ? 58 : route.fall || route.rapids ? 96 : 42 + random() * 9
+      for (let d = first; d < route.length - 18; d += spacing + random() * 32) {
         const side = random() < .5 ? -1 : 1
-        const type = !path.start ? 'gator' : path.route.theme === 'rat' ? 'raft' : mix[Math.floor(random() * mix.length)]
+        const type = !path.start ? 'gator' : route.theme === 'rat' ? 'raft' : mix[Math.floor(random() * mix.length)]
         const x = type === 'grate' || type === 'fan' ? 0 : side * (type === 'pipe' ? 4.28 : 1.65)
         add(type, d, x, type === 'fan' ? 1.75 : .12, true)
-        if (d + 32 < path.route.length - 5 && (random() < .52 || !path.start)) {
-          add('trash', d + 32, -side * 1.75, .04, true)
+        const island = d + 32
+        if (island < route.length - 5 && (!path.start || (!calm && random() < .12 + sector * .12))) {
+          add('trash', island, -side * 1.75, .04, true)
         }
-        const count = path.route.theme === 'treasure' ? 10 : 6
-        for (let i = 0; i < count; i++) {
-          const t = i / (count - 1)
-          add('coin', d - 16 + t * 21, side * (1.75 - .85 * Math.sin(Math.PI * t)), .52 + .72 * Math.sin(Math.PI * t))
+        if (type === 'grate') {
+          // Keep the approach to the shrink pickup open after a trash island.
+          const previous = items.find(item => item.type === 'trash' && item.d < d && d - item.d < 50)
+          if (previous) items.splice(items.indexOf(previous), 1)
+          add('shrink', d - 32, 0, 1)
+        } else if (random() < .57) add(powers[Math.floor(random() * 4)], d + 9, -side * 1.6, .84)
+        if (random() < .065 || path.route.theme === 'secret' || path.route.theme === 'treasure') {
+          add('gold', d - 30, -side * 2, .84)
         }
-        if (type === 'grate') add('shrink', d - 24, 0, 1)
-        else if (random() < .57) add(powers[Math.floor(random() * 4)], d + 9, -side * 1.6, .84)
-        if (random() < .065 || path.route.theme === 'secret') add('gold', d - 30, -side * 2, .84)
       }
     }
     this.paths.set(path, items)
@@ -221,10 +243,10 @@ export class Obstacles {
       const snap = THREE.MathUtils.smoothstep(ahead, 1, 10)
       root.userData.top.rotation.x = -.86 * snap + .08 * Math.sin(time * 9)
     } else if (type === 'fan') {
-      root.userData.rotor.rotation.z = time * 1.38
+      root.userData.rotor.rotation.z = time * (1.14 + .14 * path.sector)
     } else if (type === 'pipe') {
       root.rotation.y += item.x > 0 ? 0 : Math.PI
-      const length = 3.8 * THREE.MathUtils.smoothstep(ahead, 0, 12)
+      const length = 3.8 * THREE.MathUtils.smoothstep(ahead, 0, 24)
       root.userData.jet.scale.y = length
       root.userData.jet.position.x = -.6 - length / 2
     } else if (type === 'raft') {
@@ -248,13 +270,13 @@ export class Obstacles {
       if (item.type === 'magnet') ride.magnetUntil = ride.time + 9
       if (item.type === 'boost') ride.boostUntil = ride.time + 3
       const value = score.collect(item.type)
-      this.feedback(item.root.position, value, item.type === 'coin' ? '' : item.type.toUpperCase())
+      this.feedback(item.root.position, value, item.type.toUpperCase())
       return
     }
     let gap = delta - (ride.small ? .63 : 1.08)
     if (item.type === 'trash') gap = delta - (ride.small ? 1.36 : 1.85)
     if (item.type === 'pipe') gap = delta - 3.3
-    if (item.type === 'grate') gap = ride.small ? .3 : -1
+    if (item.type === 'grate') gap = ride.small ? 1 : -1
     if (item.type === 'fan') {
       const angle = Math.atan2(-1.45, ride.offset) - item.root.userData.rotor.rotation.z
       const sector = Math.PI * 2 / 3
