@@ -13,15 +13,31 @@
       <img id="title" src="assets/Title.png" alt="Sewer Surfer">
       <p id="description">Find the exit. Every fork changes your route.</p>
       <div id="controls">A / D steer · W centers · S brakes · Arrow keys also work</div>
+      <div id="results" hidden>
+        <strong id="record" hidden>NEW HIGH SCORE!</strong>
+        <div class="final">Final score <strong id="finalScore"></strong></div>
+        <dl>
+          <dt>Personal best</dt><dd id="best"></dd>
+          <dt>Distance</dt><dd id="finalDistance"></dd>
+          <dt>Accuracy</dt><dd id="accuracy"></dd>
+          <dt>Highest combo</dt><dd id="highest"></dd>
+          <dt>Enemies defeated</dt><dd id="hits"></dd>
+          <dt>Spiders</dt><dd id="spider"></dd>
+          <dt>Snakes</dt><dd id="snake"></dd>
+          <dt>Cockroaches</dt><dd id="cockroach"></dd>
+          <dt>Rats</dt><dd id="rat"></dd>
+        </dl>
+      </div>
       <button id="start" disabled>Loading…</button>
-      <div class="settings">
+      <div class="settings" id="settings">
         <button id="sound" aria-pressed="true">Sound on</button>
-        <label>Music <input id="volume" type="range" min="0" max="100" value="85"></label>
+        <label>Music <input id="volume" type="range" min="0" max="100" value="100"></label>
         <label>Field of view <input id="fov" type="range" min="68" max="100" value="84"><output id="angle">84°</output></label>
       </div>
     </section>
     <section id="hud" hidden>
-      <div class="stats"><span id="time">0:00</span><span id="distance">0 m</span><span id="forks">Forks 0</span></div>
+      <div class="stats"><strong id="score">0</strong><span id="combo" hidden></span><span id="distance">0 m</span></div>
+      <div id="feedback" aria-hidden="true"></div>
       <button id="pause" aria-label="Pause">Ⅱ</button>
       <button id="mute" aria-label="Mute audio" aria-pressed="false" title="Mute audio">♪</button>
     </section>

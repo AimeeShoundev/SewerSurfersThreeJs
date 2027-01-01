@@ -2,7 +2,7 @@ import { Vector3, Euler, MathUtils } from './vendor/three.module.min.js'
 
 export const radius = 4.6
 export const waterLevel = -2.6
-export const speedMultiplier = 10
+export const speedMultiplier = 8
 const { clamp, lerp, smoothstep } = MathUtils
 
 export function generator(seed) {

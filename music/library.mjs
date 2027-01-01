@@ -98,12 +98,12 @@ function synthesize(name) {
       for (const step of [2, 6, 10, 14]) drum(start + step, 'hat', .23)
       if (answer) drum(start + 11, 'snare', .24)
       if (bar === 3) for (const step of [13, 14, 15]) drum(start + step, 'snare', .36)
-    } else if (name === 'pad' || name === 'chords' || name === 'air') {
+    } else if (name === 'pad' || name === 'chords') {
       for (const pitch of chord) {
         if (name === 'chords') {
           for (const step of answer ? [2, 7, 10, 15] : [2, 7, 11]) note(start + step, pitch, .27, .32, 'clav')
         } else {
-          note(start, pitch + (name === 'air' ? 12 : 0), 2.1, .22, 'pad')
+          note(start, pitch, 2.1, .22, 'pad')
         }
       }
     } else if (name === 'reed' || name === 'glass') {
@@ -149,7 +149,17 @@ function synthesize(name) {
 
 export function createLibrary() {
   const bank = new Map()
-  for (const name of ['air', ...Object.values(parts).flat()]) {
+  // A short struck-metal sound for the entrance fills, tuned to D4.
+  const strike = new AudioBuffer({ length: rate * .32, sampleRate: rate, numberOfChannels: 1 })
+  const samples = strike.getChannelData(0)
+  for (let i = 0; i < samples.length; i++) {
+    const t = i / rate
+    const phase = tau * frequency(62) * t
+    const ring = Math.sin(phase + 1.6 * Math.sin(phase * 2.01) * Math.exp(-t * 24))
+    samples[i] = ring * Math.exp(-t * 14) * Math.min(1, t * 500, (.32 - t) * 100)
+  }
+  bank.set('strike', strike)
+  for (const name of Object.values(parts).flat()) {
     const samples = synthesize(name)
     const buffer = new AudioBuffer({ length: samples.length, sampleRate: rate, numberOfChannels: 1 })
     buffer.copyToChannel(samples, 0)

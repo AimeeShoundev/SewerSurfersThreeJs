@@ -26,6 +26,10 @@ export class AudioEnvironment {
     })
     this.splash = buffer(context, .43, t => noise() * Math.sin(Math.PI * t / .43) * Math.exp(-t * 5))
     this.drip = buffer(context, .21, t => Math.sin(2 * Math.PI * (830 * t + 2100 * t * t)) * Math.exp(-t * 33))
+    this.reward = buffer(context, .24, t => {
+      const tone = Math.sin(2 * Math.PI * 660 * t) + .54 * Math.sin(2 * Math.PI * 990 * t)
+      return tone * Math.min(1, t * 500) * Math.exp(-t * 19)
+    })
     this.pipe = buffer(context, .65, t => {
       const metal = Math.sin(1560 * t) + .6 * Math.sin(2671 * t) + .28 * Math.sin(4153 * t)
       return metal * Math.exp(-t * 9) * Math.min(1, 500 * t)
@@ -59,9 +63,10 @@ export class AudioEnvironment {
     this.random = generator(ride.seed)
   }
 
-  effect(buffer, volume, pan) {
+  effect(buffer, volume, pan, pitch = 1) {
     const source = this.context.createBufferSource()
     source.buffer = buffer
+    source.playbackRate.value = pitch
     const stereo = this.context.createStereoPanner()
     stereo.pan.value = pan
     const gain = this.context.createGain()
@@ -70,6 +75,10 @@ export class AudioEnvironment {
     gain.connect(this.bus)
     gain.connect(this.reverb)
     source.start(this.context.currentTime)
+  }
+
+  rewardHit(combo, pan) {
+    this.effect(this.reward, .24, pan, 2 ** ((combo - 1) / 12))
   }
 
   update(ride) {

@@ -4,21 +4,21 @@ import { MusicManager } from './music/manager.mjs'
 import { AudioEnvironment } from './music/environment.mjs'
 import { Ride } from './ride.mjs'
 import { World, loadMaterials } from './world.mjs'
+import { RunScore } from './score.mjs'
+import { Targets } from './targets.mjs'
 
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), el => [el.id, el]))
-const instructions = ui.description.textContent
 if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
 const keys = new Set()
 const pointers = new Map()
-let world, renderer, audio, master, soundtrack, environment, music, bank
+let world, targets, renderer, audio, master, soundtrack, environment, music, bank
+let score = new RunScore()
+let lastCombo = 0
+const taps = new Map()
 let ride = new Ride(Date.now() >>> 0)
 let state = 'menu'
 let lastFrame = performance.now()
 let clock = 0
-
-function clockText(seconds) {
-  return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0')
-}
 
 function setSound(enabled) {
   ui.sound.ariaPressed = String(enabled)
@@ -40,7 +40,15 @@ function startAudio() {
     limiter.threshold.value = -10
     limiter.ratio.value = 6
     limiter.attack.value = .003
-    master.connect(limiter).connect(audio.destination)
+    // Round off overlapping drum and bass transients above the compressor's
+    // attack window while preserving the level of the quieter layers.
+    const ceiling = audio.createWaveShaper()
+    ceiling.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+      const value = i / 1024 - 1
+      const excess = Math.abs(value) - .72
+      return excess <= 0 ? value : Math.sign(value) * (.72 + .26 * Math.tanh(excess / .26))
+    })
+    master.connect(limiter).connect(ceiling).connect(audio.destination)
     soundtrack = audio.createGain()
     soundtrack.gain.value = Number(ui.volume.value) / 100
     soundtrack.connect(master)
@@ -72,17 +80,17 @@ function changeState(next) {
   const playing = state === 'playing'
   keys.clear()
   pointers.clear()
+  taps.clear()
+  ui.feedback.replaceChildren()
   ui.menu.hidden = playing
   ui.hud.hidden = !playing
-  ui.controls.hidden = state === 'finished'
-  ui.title.src = state === 'finished' ? 'assets/Reached.png' : 'assets/Title.png'
-  ui.title.alt = state === 'finished' ? 'Exit reached' : 'Sewer Surfer'
-  ui.description.textContent = state === 'finished'
-    ? clockText(ride.time) + ' · ' + Math.round(ride.distance) + ' m · ' + ride.junctions + ' forks · Seed ' + ride.seed
-    : instructions
-  ui.start.textContent = (state === 'finished' ? 'New run' : state === 'paused' ? 'Resume' : 'Start run') + '   →'
+  const finished = state === 'finished'
+  ui.controls.hidden = ui.description.hidden = ui.title.hidden = ui.settings.hidden = finished
+  ui.results.hidden = !finished
+  ui.start.textContent = finished ? 'Play Again' : state === 'paused' ? 'Resume' : 'Start run   →'
   if (state === 'paused') audio?.suspend()
   if (state === 'finished') {
+    showResults()
     environment?.stop()
     music?.finish()
   }
@@ -92,7 +100,11 @@ function changeState(next) {
 
 function start() {
   if (!world || state === 'playing') return
-  if (ride.finished) ride = new Ride((ride.seed + 1) >>> 0)
+  if (ride.finished) {
+    ride = new Ride((ride.seed + 1) >>> 0)
+    score = new RunScore()
+    updateHud()
+  }
   startAudio()
   changeState('playing')
 }
@@ -118,6 +130,11 @@ const directions = new Map([
 ])
 window.addEventListener('keydown', event => {
   if (event.repeat) return
+  if (state === 'playing' && event.code === 'Space') {
+    event.preventDefault()
+    shoot(0, 0)
+    return
+  }
   if (event.code === 'Escape' || event.code === 'KeyP') {
     if (state === 'paused') start()
     else pause()
@@ -144,16 +161,69 @@ function steer(event) {
   const direction = x < .4 ? -1 : x > .6 ? 1 : 0
   pointers.set(event.pointerId, direction)
   ride.choose(direction)
+  if (event.pointerType === 'mouse' && event.button === 0) fireAt(event)
+  if (event.pointerType !== 'mouse') taps.set(event.pointerId, event.timeStamp)
 }
 document.querySelector('canvas').onpointerdown = steer
+window.addEventListener('pointerup', event => {
+  if (event.timeStamp - taps.get(event.pointerId) < 180) fireAt(event)
+})
 for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-  window.addEventListener(type, event => pointers.delete(event.pointerId))
+  window.addEventListener(type, event => {
+    pointers.delete(event.pointerId)
+    taps.delete(event.pointerId)
+  })
+}
+
+function fireAt(event) {
+  shoot(2 * event.clientX / innerWidth - 1, 1 - 2 * event.clientY / innerHeight)
+}
+
+function shoot(x, y) {
+  if (state !== 'playing') return
+  const enemy = targets.shoot(x, y)
+  const award = score.shot(enemy, ride.time)
+  updateHud()
+  if (!award) return
+  const position = enemy.sprite.position.clone().project(world.camera)
+  const label = document.createElement('span')
+  label.textContent = '+' + award
+  label.classList.toggle('bonus', score.combo > 1)
+  label.style.left = (position.x + 1) * 50 + '%'
+  label.style.top = (1 - position.y) * 50 + '%'
+  label.addEventListener('animationend', () => label.remove(), { once: true })
+  ui.feedback.append(label)
+  environment?.rewardHit(score.combo, x)
+}
+
+function display(element, value) {
+  if (element.textContent !== value) element.textContent = value
 }
 
 function updateHud() {
-  ui.time.textContent = clockText(ride.time)
-  ui.distance.textContent = Math.floor(ride.distance) + ' m'
-  ui.forks.textContent = 'Forks ' + ride.junctions
+  display(ui.score, String(score.total))
+  display(ui.distance, Math.floor(score.distance) + ' m')
+  if (score.combo === lastCombo) return
+  ui.combo.hidden = score.combo < 2
+  if (score.combo >= 2) {
+    ui.combo.textContent = score.combo + '×'
+    ui.combo.classList.remove('pop')
+    void ui.combo.offsetWidth
+    ui.combo.classList.add('pop')
+  }
+  lastCombo = score.combo
+}
+
+function showResults() {
+  const { best, record } = score.finish()
+  ui.record.hidden = !record
+  ui.finalScore.textContent = score.total
+  ui.best.textContent = best
+  ui.finalDistance.textContent = Math.floor(score.distance) + ' m'
+  ui.accuracy.textContent = score.accuracy + '%'
+  ui.highest.textContent = score.highest ? score.highest + '×' : '—'
+  ui.hits.textContent = score.hits
+  for (const [type, count] of Object.entries(score.kills)) ui[type].textContent = count
 }
 
 function frame(now) {
@@ -165,6 +235,8 @@ function frame(now) {
     for (const value of pointers.values()) direction = value
     const brake = keys.has('KeyS') || keys.has('ArrowDown')
     ride.advance(dt, direction ?? 0, direction === 0, brake)
+    score.update(ride.distance, ride.time)
+    targets.update(ride)
     updateHud()
     environment?.update(ride)
     if (ride.finished) changeState('finished')
@@ -178,6 +250,7 @@ function frame(now) {
 try {
   renderer = new WebGLRenderer({ canvas: document.querySelector('canvas'), antialias: true })
   world = new World(await loadMaterials())
+  targets = new Targets(world)
   if (window.AudioContext) bank = createLibrary()
   window.addEventListener('resize', resize)
   changeState('menu')

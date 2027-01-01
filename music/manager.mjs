@@ -1,7 +1,9 @@
 import { tick, duration } from './library.mjs'
 import { assignLayers } from './tunnels.mjs'
 
-const levels = { bass: .55, beat: .48, lead: .32, harmony: .27, arpeggio: .23, groove: .22, metal: .21, texture: .16 }
+const levels = { bass: .82, beat: .76, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36 }
+const lift = [1, 1.05, 1.1, 1.16, 1.22, 1.3]
+const fills = [[0], [0, 3], [0, 3, 7], [0, 2, 5, 7], [0, 2, 3, 7, 10], [0, 2, 3, 7, 10, 12]]
 
 function fade(param, target, start, length) {
   if (param.cancelAndHoldAtTime) param.cancelAndHoldAtTime(start)
@@ -25,9 +27,6 @@ export class MusicManager {
 
   start(ride) {
     this.ride = ride
-    this.epoch = this.context.currentTime + .025
-    this.mix.gain.setValueAtTime(1, this.epoch)
-    this.play('air', 0, .19)
     this.events = new AbortController()
     const options = { signal: this.events.signal }
     ride.addEventListener('approach', () => this.preview(), options)
@@ -52,7 +51,7 @@ export class MusicManager {
     const stereo = this.context.createStereoPanner()
     stereo.pan.value = pan
     gain.gain.setValueAtTime(0, start)
-    gain.gain.linearRampToValueAtTime(volume, start + .06)
+    gain.gain.linearRampToValueAtTime(volume, start + .012)
     source.connect(gain).connect(stereo).connect(this.mix)
     const voice = { source, gain, stereo }
     this.voices.add(voice)
@@ -70,8 +69,10 @@ export class MusicManager {
   preview() {
     const fork = this.ride.next[0].route
     this.previews = assignLayers(fork, this.collected).map((layer, index) => {
+      // The opening stretch and first fork have only environmental sound.
+      if (!this.collected.size) return layer
       const pan = .88 * (2 * index / (fork.exits.length - 1) - 1)
-      const voice = this.play(layer.name, pan, this.collected.size ? .075 : .11)
+      const voice = this.play(layer.name, pan, .065)
       return Object.assign(voice, layer)
     })
   }
@@ -81,8 +82,8 @@ export class MusicManager {
     for (const [index, voice] of this.previews.entries()) {
       if (index === this.ride.committed) {
         this.selected = voice
-        fade(voice.gain.gain, .045, now, .045)
-      } else {
+        if (voice.gain) fade(voice.gain.gain, 0, now, .045)
+      } else if (voice.source) {
         fade(voice.gain.gain, 0, now, .055)
         voice.source.stop(now + .065)
         voice.rejected = true
@@ -94,13 +95,35 @@ export class MusicManager {
   enter() {
     const voice = this.selected
     if (!voice || voice.route !== this.ride.path.route || this.collected.has(voice.role)) return
+    const stage = this.collected.size
     this.collected.add(voice.role)
+    this.selected = null
+    if (!stage) {
+      this.epoch = this.context.currentTime + .012
+      this.play(voice.name, 0, levels[voice.role])
+      this.fill(stage, this.epoch)
+      return
+    }
     const start = this.epoch + this.nextTick() * tick
     fade(voice.stereo.pan, 0, start, .08)
-    fade(voice.gain.gain, levels[voice.role], start, .09)
-    // Compensate for the additional voices without burying the rhythm.
-    fade(this.mix.gain, 1 / Math.sqrt(1 + .18 * this.collected.size), start, .14)
-    this.selected = null
+    fade(voice.gain.gain, levels[voice.role], start, .035)
+    // Lift the whole arrangement as each tunnel adds a new instrument.
+    fade(this.mix.gain, lift[stage], start, .14)
+    this.fill(stage, start)
+  }
+
+  fill(stage, start) {
+    // The rising figure grows from a single strike into a full octave.
+    const pitches = fills[stage]
+    for (const [index, semitones] of pitches.entries()) {
+      const hit = this.context.createBufferSource()
+      hit.buffer = this.bank.get('strike')
+      hit.playbackRate.value = 2 ** (semitones / 12)
+      const gain = this.context.createGain()
+      gain.gain.value = index === pitches.length - 1 ? .15 : .095
+      hit.connect(gain).connect(this.mix)
+      hit.start(start + index * tick)
+    }
   }
 
   finish() {
