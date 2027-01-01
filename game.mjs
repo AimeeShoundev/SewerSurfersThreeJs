@@ -4,7 +4,7 @@ import { World, loadMaterials } from './world.mjs'
 
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), el => [el.id, el]))
 const instructions = ui.description.textContent
-if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side of the screen to steer'
+if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
 const keys = new Set()
 const pointers = new Map()
 let world, renderer, audio, current, nextSplash, nextDrip
@@ -36,7 +36,7 @@ function prepareSound() {
 
 function updateSound() {
   if (!audio || ui.sound.ariaPressed !== 'true') return
-  current.playbackRate.value = .75 + ride.speed * .02
+  current.playbackRate.value = .85 + ride.speed * .021
   const now = audio.currentTime
   if (ride.time >= nextDrip) {
     const drip = audio.createOscillator()
@@ -59,7 +59,7 @@ function updateSound() {
     gain.gain.linearRampToValueAtTime(0, now + .45)
     splash.connect(gain).connect(audio.destination)
     splash.start(now, Math.random() * 3, .45)
-    nextSplash = ride.time + (ride.path.fork ? .42 : 1.15) + Math.random()
+    nextSplash = ride.time + (ride.path.fork ? .3 : .65) + Math.random() * .6
   }
 }
 
@@ -121,7 +121,10 @@ ui.fov.oninput = () => {
   if (world) resize()
 }
 
-const left = ['ArrowLeft', 'KeyA'], right = ['ArrowRight', 'KeyD']
+const directions = new Map([
+  ['ArrowLeft', -1], ['KeyA', -1], ['ArrowRight', 1], ['KeyD', 1],
+  ['ArrowUp', 0], ['KeyW', 0]
+])
 window.addEventListener('keydown', event => {
   if (event.repeat) return
   if (event.code === 'Escape' || event.code === 'KeyP') {
@@ -132,9 +135,10 @@ window.addEventListener('keydown', event => {
     event.preventDefault()
     start()
   }
-  if (state === 'playing' && [...left, ...right].includes(event.code)) {
+  if (state === 'playing' && (directions.has(event.code) || event.code === 'KeyS' || event.code === 'ArrowDown')) {
     event.preventDefault()
     keys.add(event.code)
+    if (directions.has(event.code)) ride.choose(directions.get(event.code))
   }
 })
 window.addEventListener('keyup', event => keys.delete(event.code))
@@ -145,39 +149,32 @@ function steer(event) {
   if (state !== 'playing') return
   event.preventDefault()
   event.target.setPointerCapture(event.pointerId)
-  pointers.set(event.pointerId, event.clientX < innerWidth / 2 ? -1 : 1)
+  const x = event.clientX / innerWidth
+  const direction = x < .4 ? -1 : x > .6 ? 1 : 0
+  pointers.set(event.pointerId, direction)
+  ride.choose(direction)
 }
 document.querySelector('canvas').onpointerdown = steer
-for (const button of ui.touch.children) button.onpointerdown = steer
-window.addEventListener('lostpointercapture', event => pointers.delete(event.pointerId))
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  window.addEventListener(type, event => pointers.delete(event.pointerId))
+}
 
 function updateHud() {
   ui.time.textContent = clockText(ride.time)
   ui.distance.textContent = Math.floor(ride.distance) + ' m'
   ui.forks.textContent = 'Forks ' + ride.junctions
-  ui.lanes.hidden = !ride.path.fork
-  if (!ride.path.fork) return
-  if (ui.lanes.childElementCount !== ride.next.length) {
-    const labels = ['← LEFT', 'RIGHT →']
-    if (ride.next.length === 3) labels.splice(1, 0, 'CENTER')
-    ui.lanes.replaceChildren(...labels.map(label => {
-      const span = document.createElement('span')
-      span.textContent = label
-      return span
-    }))
-  }
-  Array.from(ui.lanes.children).forEach((span, index) => span.classList.toggle('selected', index === ride.lane))
 }
 
 function frame(now) {
   const dt = Math.max(0, Math.min(.25, (now - lastFrame) / 1000))
   lastFrame = now
   if (state === 'playing') {
-    const held = [...pointers.values()]
-    const steerLeft = left.some(key => keys.has(key)) || held.includes(-1)
-    const steerRight = right.some(key => keys.has(key)) || held.includes(1)
+    let direction
+    for (const key of keys) if (directions.has(key)) direction = directions.get(key)
+    for (const value of pointers.values()) direction = value
+    const brake = keys.has('KeyS') || keys.has('ArrowDown')
     const steps = Math.ceil(dt / .025)
-    for (let i = 0; i < steps; i++) ride.advance(dt / steps, steerRight - steerLeft)
+    for (let i = 0; i < steps; i++) ride.advance(dt / steps, direction ?? 0, direction === 0, brake)
     updateHud()
     updateSound()
     if (ride.finished) changeState('finished')

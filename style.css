@@ -3,13 +3,13 @@
 :root { --lime: #d5ff42; --ink: #061817; color-scheme: dark }
 body { margin: 0; font: 600 16px Arial, sans-serif; color: #f6f8ed; background: var(--ink); overflow: hidden; touch-action: none; user-select: none }
 canvas, main { position: fixed; inset: 0; width: 100%; height: 100% }
-main { display: flex; align-items: center }
+main { display: flex; align-items: center; pointer-events: none }
+#menu { pointer-events: auto }
 #menu { width: 100%; padding: 4vh 7vw; background: linear-gradient(90deg, #031412eb, #031412ad 34%, transparent 76%); height: 100%; display: flex; flex-direction: column; align-items: flex-start; justify-content: center }
 #title { width: min(46vw, 68vh, 690px); margin-left: -1.5vw; filter: drop-shadow(0 5px 12px #0006) }
 p { font-size: clamp(16px, 1.52vw, 24px); margin: 2vh 0; text-shadow: 0 2px 5px #041613; line-height: 1.4 }
-#controls, .settings, label, .stats, #lanes, #touch { display: flex; align-items: center; gap: 7px }
-#controls { color: #d3ded7; font-size: 15px }
-kbd { background: #102724; border: 1px solid #82988a; border-bottom-width: 3px; border-radius: 6px; font: bold 15px Arial; padding: 5px 9px; text-align: center; min-width: 32px }
+.settings, label, .stats { display: flex; align-items: center; gap: 7px }
+#controls { color: #d3ded7; font-size: 15px; line-height: 1.5; max-width: 44vw }
 button { border: 0; border-radius: 8px; background: #071a18eb; color: inherit; font: inherit; cursor: pointer; padding: 12px 18px }
 button:hover { filter: brightness(1.18) }
 button:active { transform: translateY(2px) }
@@ -18,32 +18,24 @@ button:active { transform: translateY(2px) }
 #sound { border: 1px solid #ffffff61; min-width: 106px; padding: 10px }
 input { accent-color: var(--lime); width: clamp(75px, 9vw, 130px); cursor: pointer }
 output { min-width: 35px; color: var(--lime) }
-.stats, #pause, #lanes, #touch { position: absolute; top: max(20px, env(safe-area-inset-top)) }
+.stats, #pause { position: absolute; top: max(20px, env(safe-area-inset-top)) }
 .stats { left: 3vw; background: #061817de; padding: 13px 18px; gap: 16px; border-radius: 9px; font-variant-numeric: tabular-nums }
 .stats span + span { border-left: 1px solid #ffffff40; padding-left: 16px }
 #time { color: var(--lime) }
-#pause { right: 3vw }
-#lanes { top: 14%; left: 50%; transform: translateX(-50%) }
-#lanes span { padding: 14px 20px; background: var(--ink); border-radius: 7px; white-space: nowrap }
-#lanes .selected { background: var(--lime); color: var(--ink) }
-#touch { display: none; top: auto; bottom: max(24px, env(safe-area-inset-bottom)); left: 5vw; right: 5vw; justify-content: space-between }
-#touch button { background: #061817b8; border: 1px solid #fff6; font-size: 30px; width: 72px }
-@media (pointer: coarse) { #touch { display: flex } }
+#pause { right: 3vw; pointer-events: auto }
 @media (max-aspect-ratio: 1/1) {
   #menu { align-items: center; text-align: center; background: linear-gradient(#03141240, #031412b3 48%, #031412e8) }
   #title { width: min(90vw, 55vh); margin: 0 }
+  #controls { max-width: 90vw }
   .settings { justify-content: center; gap: 12px }
 }
 @media (max-height: 520px) {
   #title { width: min(42vw, 52vh) }
   #start { padding: 9px; margin: 3vh 0; font-size: 18px }
   p { font-size: 15px }
-  #lanes { top: 20px }
 }
 @media (max-width: 580px), (max-height: 520px) {
   .stats { gap: 8px; padding: 12px; font-size: 14px }
   .stats span + span { padding-left: 8px }
-  #lanes span { font-size: 13px; padding: 12px }
   #pause { padding: 10px 14px }
 }
-@media (max-width: 830px) { #lanes { top: 76px } }

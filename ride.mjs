@@ -44,6 +44,7 @@ class Passage {
     this.fork = route.exits.length > 1
     this.frames = [origin]
     const random = generator(route.seed)
+    const openingAngle = Math.sign(turn) * MathUtils.degToRad(40 + 20 * generator(route.seed ^ 0x362db1)())
     let curve, slope, kink
     for (let i = 1; i <= route.length; i++) {
       const phase = (i - 1) % 32
@@ -55,10 +56,13 @@ class Passage {
       }
       const previous = this.frames[i - 1]
       const straight = route.exits.length !== 1 || (!start && i < 22)
-      const opening = branch && i <= 23
-      const bend = opening ? turn * .021 : curve + (phase < 8 ? kink : 0)
+      const opening = branch && i <= 22
+      const bend = curve + (phase < 8 ? kink : 0)
+      const yaw = opening
+        ? origin.yaw + openingAngle * smoothstep(i, 0, 22)
+        : clamp(previous.yaw + (straight ? 0 : bend), origin.yaw - 1.22, origin.yaw + 1.22)
       const frame = {
-        yaw: clamp(previous.yaw + (straight ? 0 : bend), -1.22, 1.22),
+        yaw,
         pitch: lerp(previous.pitch, straight ? .015 : opening ? .04 : slope, .16),
         width: this.fork ? lerp(1, route.exits.length, smoothstep(i, 4, 32)) : 1,
         center: previous.center
@@ -97,7 +101,8 @@ export class Ride {
     this.path = new Passage(network(seed), { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
     this.next = this.path.successors()
     this.position = this.offset = this.velocity = this.time = this.junctions = 0
-    this.speed = 10
+    this.speed = 15
+    this.choice = -1
     this.committed = -1
     this.finished = false
   }
@@ -106,30 +111,44 @@ export class Ride {
 
   get lane() {
     if (this.committed >= 0) return this.committed
+    if (this.choice >= 0) return this.choice
     return clamp(Math.floor(this.offset / (2 * radius) + this.next.length / 2), 0, this.next.length - 1)
   }
 
-  advance(dt, steer) {
+  choose(direction) {
+    if (!this.path.fork || this.committed >= 0) return
+    if (direction < 0) this.choice = 0
+    else if (direction > 0) this.choice = this.next.length - 1
+    else if (this.next.length === 3) this.choice = 1
+    else this.choice = this.offset < 0 ? 0 : 1
+  }
+
+  advance(dt, steer, center = false, brake = false) {
     if (this.finished) return
     const frame = this.path.sample(this.position)
     const fork = this.path.fork
     const limit = radius * frame.width - 1.55
-    this.velocity = lerp(this.velocity, steer * (fork ? 13 : 6), 1 - Math.exp(-dt * 5))
+    if (steer || center) this.choose(center ? 0 : steer)
+    const target = radius * (2 * this.lane + 1 - this.next.length)
+    const lateral = fork ? clamp((target - this.offset) * 4, -15, 15)
+      : center ? -this.offset * 5 : steer * 8
+    this.velocity = lerp(this.velocity, lateral, 1 - Math.exp(-dt * 6))
     this.offset = clamp(this.offset + this.velocity * dt, -limit, limit)
-    const current = 10 + 1.2 * Math.sin(this.distance * .09) + 24 * Math.sin(frame.pitch)
-    this.speed = lerp(this.speed, fork ? 9 : current, 1 - Math.exp(-dt * 1.6))
+    const current = 15 + 1.8 * Math.sin(this.distance * .09) + 36 * Math.sin(frame.pitch)
+    const desired = (fork ? 13.5 : current) * (brake ? .8 : 1)
+    const response = brake ? 3 : desired > this.speed ? 1.5 : .95
+    this.speed = lerp(this.speed, desired, 1 - Math.exp(-dt * response))
     const remaining = this.path.route.length - this.position
     const step = this.next.length ? this.speed * dt : Math.min(remaining, this.speed * dt)
     this.time += step / this.speed
     this.position += step
 
-    if (fork && this.position >= 32 && this.committed < 0) {
+    if (fork && this.position >= 34 && this.committed < 0) {
       this.committed = this.lane
       this.entry = this.offset
     }
     if (this.committed >= 0) {
-      const target = radius * (2 * this.committed + 1 - this.next.length)
-      this.offset = lerp(this.entry, target, smoothstep(this.position, 32, 46))
+      this.offset = lerp(this.entry, target, smoothstep(this.position, 34, 46))
       this.velocity = 0
     }
     if (this.position < this.path.route.length) return
@@ -143,6 +162,7 @@ export class Ride {
     this.next = this.path.successors()
     if (fork) this.offset = 0
     this.committed = -1
+    this.choice = -1
     if (this.path.fork) this.junctions++
   }
 }
