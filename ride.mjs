@@ -130,9 +130,8 @@ export class Ride extends EventTarget {
     this.approaching = false
     this.sector = 0
     this.board = 0
-    this.magnet = 0
+    this.grip = 0
     this.shields = 0
-    this.boostUntil = this.shrinkUntil = this.magnetUntil = 0
     this.shove = 0
     this.shakeUntil = 0
     this.wipeoutUntil = 0
@@ -143,18 +142,16 @@ export class Ride extends EventTarget {
     const start = this.path.route.rapids
     return !this.path.fork && this.position >= start && this.position < start + 42
   }
-  get boosting() { return this.rapids || this.time < this.boostUntil }
+  get boosting() { return this.rapids }
   get speed() {
     const surge = this.boosting ? Math.min(34, this.flowSpeed * 2) : this.flowSpeed
     const recovery = 1 - .4 * smoothstep(this.wipeoutUntil - this.time, 0, 1)
     return surge * speedMultiplier * (1 + this.board * .08) * recovery
   }
-  get small() { return this.time < this.shrinkUntil }
-  get magnetRange() { return (this.time < this.magnetUntil ? 3.5 : .65) + this.magnet * .48 }
 
   upgrade(name) {
     if (name === 'board') this.board++
-    if (name === 'magnet') this.magnet++
+    if (name === 'grip') this.grip++
     if (name === 'shield') this.shields++
   }
 
@@ -192,7 +189,7 @@ export class Ride extends EventTarget {
     if (steer || center) this.choose(center ? 0 : steer)
     const target = fork ? radius * (2 * this.lane + 1 - this.next.length) : 0
     const lateral = fork ? clamp((target - this.offset) * 4, -15, 15)
-      : center ? -this.offset * 5 : steer * 8
+      : center ? -this.offset * 5 : steer * 8 * (1 + this.grip * .1)
     const lateralTime = dt * 2
     this.velocity = lerp(this.velocity, lateral, 1 - Math.exp(-lateralTime * 6))
     this.offset = clamp(this.offset + this.velocity * lateralTime + this.shove * dt, -limit, limit)

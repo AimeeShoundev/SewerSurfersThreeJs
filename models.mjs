@@ -31,8 +31,9 @@ export async function loadModels() {
   roach.scene.traverse(mesh => {
     if (!mesh.isMesh) return
     if (mesh.material.color.r > .4) {
-      mesh.material.color.setHex(0xb4582e)
-      mesh.material.emissive.setHex(0x6b2808)
+      mesh.material.color.setHex(0x512d1d)
+      mesh.material.emissive.setHex(0x27190e)
+      mesh.material.roughness = .42
     }
     for (let node = mesh; node; node = node.parent) nodes.add(node)
   })
@@ -47,8 +48,9 @@ export async function loadModels() {
     model.traverse(mesh => {
       if (!mesh.isSkinnedMesh) return
       mesh.frustumCulled = false
-      mesh.material.color.setHex(0x482436)
-      mesh.material.emissive.setHex(0x932738)
+      mesh.material.color.setHex(0x292525)
+      mesh.material.emissive.setHex(0x1d1917)
+      mesh.material.roughness = .68
     })
   }
   return {
@@ -161,6 +163,47 @@ export class AnimatedPest {
   }
 }
 
+// An open stream with a moving front and tail. The ripples travel down the
+// jet in camera space, so the nozzle stays connected during recoil.
+function waterJet() {
+  const geometry = new THREE.CylinderGeometry(.13, .024, 1, 12, 48, true)
+  geometry.rotateX(-Math.PI / 2)
+  geometry.translate(0, 0, -.5)
+  const material = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { age: { value: 0 } },
+    vertexShader: `
+      uniform float age;
+      varying vec2 flow;
+      void main() {
+        flow = uv;
+        vec3 p = position;
+        float wave = sin(uv.y * 48. - age * 95. + uv.x * 6.283);
+        p.xy *= 1. + .22 * wave + .1 * sin(uv.y * 83. - age * 170.);
+        p.y -= .055 * uv.y * uv.y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+      }`,
+    fragmentShader: `
+      uniform float age;
+      varying vec2 flow;
+      void main() {
+        float s = flow.y;
+        float wave = s * 72. - age * 200.;
+        float ripples = sin(wave + 6.283 * flow.x) * .5 + .5;
+        float glint = pow(max(0., sin(flow.x * 31.416 + sin(wave * .34))), 5.);
+        float tip = smoothstep(-.1, .04, age * 10. - s);
+        float tail = smoothstep(-.08, .04, s - (age - .15) * 8.);
+        float opacity = tip * tail * (.52 + .4 * glint) * (1. - .55 * s);
+        vec3 color = mix(vec3(.04, .58, .82), vec3(.87, 1., 1.), glint + .28 * ripples);
+        gl_FragColor = vec4(color, opacity);
+        #include <colorspace_fragment>
+      }`
+  })
+  const jet = new THREE.Mesh(geometry, material)
+  jet.visible = false
+  return jet
+}
+
 export class Gun {
   constructor(camera, asset) {
     this.camera = camera
@@ -174,10 +217,9 @@ export class Gun {
     pistol.rotation.set(0, -Math.PI / 2, 0)
     pistol.position.copy(grip).multiplyScalar(-scale).applyQuaternion(pistol.quaternion)
     this.root.add(pistol)
-    this.flash = new THREE.Mesh(new THREE.SphereGeometry(.037, 8, 6),
-      new THREE.MeshBasicMaterial({ color: 0xffed9f, transparent: true, blending: THREE.AdditiveBlending }))
-    this.flash.position.set(-3.71, 1.34, .04626).sub(grip).multiplyScalar(scale).applyQuaternion(pistol.quaternion)
-    this.root.add(this.flash)
+    this.muzzle = new THREE.Vector3(-3.71, 1.34, .04626).sub(grip).multiplyScalar(scale).applyQuaternion(pistol.quaternion)
+    this.jet = waterJet()
+    camera.add(this.jet)
     this.aim = new THREE.Vector2()
     this.recoil = 0
     this.forward = new THREE.Vector3(0, 0, -1)
@@ -188,11 +230,16 @@ export class Gun {
     this.aim.set(x, y)
     this.recoil = 1
     this.justFired = true
+    this.jet.material.uniforms.age.value = 0
+    this.jet.visible = true
   }
 
   update(dt, visible) {
     this.root.visible = visible
-    if (!visible) return
+    if (!visible) {
+      this.jet.visible = false
+      return
+    }
     if (!this.justFired) this.recoil = Math.max(0, this.recoil - dt * 6)
     this.justFired = false
     const height = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2))
@@ -201,8 +248,16 @@ export class Gun {
     this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
     this.direction.sub(this.root.position).normalize()
     this.root.quaternion.setFromUnitVectors(this.forward, this.direction)
-    this.root.rotateX(.14 * this.recoil)
-    this.flash.visible = this.recoil > .68
-    this.flash.material.opacity = Math.max(0, (this.recoil - .68) / .32)
+    this.root.rotateX(.045 * this.recoil)
+    if (this.jet.visible) {
+      const age = this.jet.material.uniforms.age
+      this.jet.position.copy(this.muzzle).applyQuaternion(this.root.quaternion).add(this.root.position)
+      this.direction.set(this.aim.x, this.aim.y, .98).applyMatrix4(this.camera.projectionMatrixInverse)
+      this.direction.normalize().multiplyScalar(14).sub(this.jet.position)
+      this.jet.scale.z = this.direction.length()
+      this.jet.quaternion.setFromUnitVectors(this.forward, this.direction.normalize())
+      age.value += dt
+      this.jet.visible = age.value < .29
+    }
   }
 }

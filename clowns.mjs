@@ -4,6 +4,8 @@ import { Puppet, types } from './puppets.mjs'
 import { thrownTrash } from './obstacles.mjs'
 
 const { clamp, smoothstep } = THREE.MathUtils
+const regular = types.filter(type => type !== 'ringmaster')
+const riders = ['forkhand', 'bucket', 'cart', 'doubleface', 'giggles', 'smiley', 'balloon']
 
 // Keep riders, thrown objects and their targets in the same lane coordinates.
 function laneCenter(ride, distance) {
@@ -108,7 +110,7 @@ export class Clowns {
     }
     if (!path.fork) {
       if (!path.start) {
-        add('peekaboo', 35, -1, 3.1)
+        add('peekaboo', 54, -1, 3.1)
       } else {
         const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .38 + path.sector * .07
         const calm = path.route.pace < .9
@@ -118,12 +120,12 @@ export class Clowns {
           add('peekaboo', d, random() < .5 ? -1 : 1, 4.1, { surprise: true })
         }
         const first = theme === 'boss' ? 'ringmaster' : theme === 'treasure' ? 'balloon'
-          : theme === 'secret' ? 'smiley' : types[Math.floor(random() * 7)]
+          : theme === 'secret' ? 'smiley' : regular[Math.floor(random() * regular.length)]
         const start = 24 + random() * 24
         for (let d = start; d < path.route.length - 12; d += 21 + random() * (calm ? 130 : 92 - path.sector * 7)) {
           if (list.some(enemy => Math.abs(d - enemy.d) < 25)) continue
           if ((d === start && ['boss', 'treasure', 'secret'].includes(theme)) || random() < chance) {
-            const type = d === start ? first : types[Math.floor(random() * 7)]
+            const type = d === start ? first : regular[Math.floor(random() * regular.length)]
             const side = random() < .5 ? 1 : -1
             const size = type === 'ringmaster' ? 5.4 : 2.65 + random() * 1.5
             const soggy = type !== 'peekaboo' && random() < .15
@@ -143,19 +145,13 @@ export class Clowns {
         }
       }
     }
-    // A rare miniature puppet flotilla drifts past in its own paper boats.
-    if (!path.fork && path.route.length > 90 && path.start && random() < .045) {
-      for (let i = 0; i < 3; i++) {
-        add(types[i === 0 ? 6 : i === 1 ? 1 : 5], 48 + i * 3, i % 2 ? 1 : -1, 1.45, { boat: true })
-      }
-    }
     this.paths.set(path, list)
     return list
   }
 
   spawn(enemy) {
     const model = this.pool.get(enemy.type)?.pop() ?? new Puppet(this.art, enemy.type)
-    model.reset(enemy.size, enemy.hanging, enemy.boat)
+    model.reset(enemy.size, enemy.hanging)
     if (enemy.riding && !model.tube) {
       model.tube = this.world.tube.clone()
       model.tube.scale.setScalar(.39)
@@ -190,14 +186,15 @@ export class Clowns {
     if (this.rider?.defeated) this.rider = null
     if (!this.rider && !ride.path.fork && !ride.path.terminal && ride.time >= this.nextChase) {
       const random = generator(ride.path.route.seed ^ 0x1b732)
-      const type = !ride.path.start ? 'giggles' : ['giggles', 'smiley', 'balloon'][Math.floor(random() * 3)]
+      const type = !ride.path.start ? 'forkhand' : riders[Math.floor(random() * riders.length)]
       this.rider = {
-        type, riding: true, size: 3.1, hp: 1, age: 0, side: random() < .5 ? -1 : 1,
-        phase: random() * 6.28, position: new THREE.Vector3(), throws: 0
+        type, riding: true, size: 3.25, hp: 1, age: 0, side: random() < .5 ? -1 : 1,
+        phase: random() * 6.28, position: new THREE.Vector3(), throws: 0,
+        interval: 3.2 - ride.sector * .12, nextThrow: !ride.path.start ? 1.8 : 2.3
       }
       this.spawn(this.rider)
       audio?.clownSound(type, this.rider.side)
-      this.nextChase = ride.time + 15 + random() * 18 - ride.sector * 1.4
+      this.nextChase = ride.time + 18 + random() * 16 - ride.sector * 1.2
     }
     const enemy = this.rider
     if (!enemy) return
@@ -205,41 +202,46 @@ export class Clowns {
     const t = enemy.age
     // Match the player's current speed through bends and rapids, then
     // slow down after the last throw so the tube can be overtaken.
-    const lead = 12 + 19 * (1 - smoothstep(t, 0, 1.6)) - 15 * Math.max(0, t - 6.6)
+    const lead = 12 + 24 * (1 - smoothstep(t, 0, 1.8)) - 10 * Math.max(0, t - 10.5)
     if (lead < -2 || (ride.path.terminal && ride.position + lead > ride.path.route.length - 5)) {
       if (enemy.throws < 3) this.trash[enemy.throws].removeFromParent()
       this.rider = null
       return
     }
     const frame = aheadOf(ride, lead)
-    const sway = Math.sin(t * 1.7 + enemy.phase)
-    const x = enemy.side * 1.15 + sway * .85
+    const sway = Math.sin(t * 1.15 + enemy.phase)
+    const x = enemy.side * .95 + sway * .68
     const distance = ride.distance + lead
     const wave = .29 * Math.sin(distance * .33 - ride.time * 4) + .13 * Math.sin(distance * .7 - ride.time * 6)
-    enemy.y = waterLevel + 1.48 + wave
+    enemy.y = waterLevel + 1.55 + wave
     enemy.position.copy(point(frame, x, enemy.y))
     const model = enemy.model
     model.root.position.copy(enemy.position)
     model.root.rotation.copy(rotation(frame))
-    model.root.rotateZ(sway * .1)
+    model.root.rotateZ(sway * .065)
     const offset = ride.offset - laneCenter(ride, ride.position)
     model.pose(t, enemy.phase, 0, Math.atan2(offset - x, Math.max(1, lead)), enemy.y)
-    const untilThrow = 1.5 + enemy.throws * (2 - ride.sector * .08) - t
-    if (enemy.throws < 3 && untilThrow < .8) {
-      const windup = 1 - smoothstep(untilThrow, .1, .8)
-      const release = 1 - smoothstep(untilThrow, 0, .18)
-      const tip = model.throwPose(enemy.throws % 2 ? -1 : 1, windup, release)
+    const untilThrow = enemy.nextThrow - t
+    if (enemy.throws && t - enemy.lastThrow < .5) {
+      model.throwPose(enemy.throws % 2 ? 1 : -1, enemy.lastThrow - t)
+    }
+    if (enemy.throws < 3 && untilThrow < 1) {
+      const tip = model.throwPose(enemy.throws % 2 ? -1 : 1, untilThrow)
       const junk = this.trash[enemy.throws]
       this.world.scene.add(junk)
       tip.getWorldPosition(junk.position)
+      junk.scale.setScalar(1 - smoothstep(untilThrow, .78, 1))
+      junk.rotation.copy(model.root.rotation)
       if (untilThrow <= 0) {
         this.flight = { junk, lead, x, target: clamp(offset, -3, 3), age: 0, origin: junk.position.clone() }
+        enemy.lastThrow = t
+        enemy.nextThrow += enemy.interval
         enemy.throws++
       }
     }
     if (lead <= 1 && !enemy.passed) {
       enemy.passed = true
-      if (Math.abs(offset - x) < (ride.small ? 1.1 : 1.75) && score.crash(ride, -enemy.side)) {
+      if (Math.abs(offset - x) < 1.75 && score.crash(ride, -enemy.side)) {
         this.feedback(enemy.position, 0, 'HIT!')
       }
     }
@@ -258,7 +260,7 @@ export class Clowns {
     shot.junk.rotation.set(t * 9, t * 6, t * 4)
     if (t < 1) return
     const offset = ride.offset - laneCenter(ride, ride.position)
-    const gap = Math.abs(offset - shot.target) - (ride.small ? .61 : 1.05)
+    const gap = Math.abs(offset - shot.target) - 1.05
     if (gap <= 0 && score.crash(ride, Math.sign(offset - shot.x))) {
       this.feedback(shot.junk.position, 0, 'HIT!')
     } else if (gap > 0 && gap < .55) {
@@ -274,24 +276,20 @@ export class Clowns {
     const { type, side, phase, model } = enemy
     const frame = path.sample(enemy.d)
     const t = ride.time + phase
-    const close = 1 - smoothstep(ahead, 2, 21)
-    const swing = Math.sin(t * 4.3)
+    const close = 1 - smoothstep(ahead, 2, 30)
+    const swing = Math.sin(t * 2.5)
     let x = side * 2.3
     let y = -.35
     let roll = 0
     let turn = 0
     let strength = 0
-    if (enemy.boat) {
-      y = waterLevel + .68 + .15 * swing
-      x = side * 1.55 + .3 * swing
-      roll = swing * .14
-    } else if (type === 'peekaboo') {
+    if (type === 'peekaboo') {
       model.drain.position.copy(point(frame, side * 3.98, -.66))
       model.drain.rotation.copy(rotation(frame))
       model.drain.rotateY(-side * 1.17)
       const pop = enemy.surprise
         ? 1 - smoothstep(ahead, enemy.reveal - 5, enemy.reveal)
-        : smoothstep(ahead, 6, 12) * (1 - smoothstep(ahead, 22, 29))
+        : smoothstep(ahead, 1, 6) * (1 - smoothstep(ahead, 40, 55))
       x = side * (4.1 - pop * 2.55)
       y = -.66 + pop * .5 * swing
       turn = -side * (1 - pop) * 1.17
@@ -303,11 +301,11 @@ export class Clowns {
       }
     } else if (type === 'giggles' || type === 'scribbles') {
       const fast = type === 'scribbles'
-      const angle = 1.8 * Math.sin(t * (fast ? 5 : 2.4) + Math.sin(t * 5.7)) * side
+      const angle = 1.72 * Math.sin(t * (fast ? 1.7 : .94) + .22 * Math.sin(t * 2.5)) * side
       x = 3.4 * Math.sin(angle)
       y = 3.4 * Math.cos(angle)
       roll = Math.PI - angle
-      if (fast) y -= 1.3 * Math.abs(swing)
+      if (fast) y -= .6 * (1 + swing)
     } else if (type === 'balloon') {
       y = -.15 + .48 * swing
       x += .68 * Math.sin(t * 1.3)
@@ -334,14 +332,14 @@ export class Clowns {
     }
     enemy.x = x
     enemy.y = y
-    const lunge = enemy.boat ? -enemy.age * 5 : type === 'smiley' || enemy.hanging ? 3 * close : 0
+    const lunge = type === 'smiley' || enemy.hanging ? 1.2 * close : 0
     enemy.position.copy(point(frame, x, y, -lunge))
     model.root.position.copy(enemy.position)
     model.root.rotation.copy(rotation(frame))
     model.root.rotateZ(roll)
     model.root.rotateY(turn)
     const look = Math.atan2(ride.offset - x, Math.max(1, ahead))
-    const reach = enemy.boat ? 0 : enemy.final ? 1 : 1 - smoothstep(ahead, 2, 14)
+    const reach = enemy.final ? 1 : 1 - smoothstep(ahead, 2, 20)
     model.pose(ride.time, phase, strength, look, y, reach, (ride.offset - x) / 2.2, enemy.final)
     if (type === 'smiley' && close < .01) model.paper.rotation.set(0, 0, 0)
   }
@@ -365,8 +363,16 @@ export class Clowns {
           phase: 0, size: 6, hp: 3, hanging: true, position: new THREE.Vector3() })
       }
       for (const enemy of list) {
-        const ahead = path.start + enemy.d - ride.distance
-        if (enemy.defeated || ahead < -3 || ahead > 60 || visible.size >= 10) continue
+        let ahead = path.start + enemy.d - ride.distance
+        if (enemy.defeated || ahead < -3 || ahead > 92 || visible.size >= 14) continue
+        if (path === ride.path && !enemy.final && enemy.type !== 'peekaboo' && ahead > 5) {
+          // A drifting puppet keeps pace partway down the passage. Leave
+          // room at the fork and limit travel so it can still be overtaken.
+          const drift = Math.min(ride.speed * dt * .48, path.route.length - enemy.d - 10, 38 - (enemy.drift ?? 0))
+          enemy.d += drift
+          enemy.drift = (enemy.drift ?? 0) + drift
+          ahead += drift
+        }
         if (!enemy.model) {
           this.spawn(enemy)
           if (enemy.surprise) enemy.reveal = clamp(ride.speed * .85, 24, 48)

@@ -69,7 +69,8 @@ export class Targets {
     while (d < limit) {
       const swarm = random() < .28 + abundance * .38
       const count = swarm ? 3 + Math.floor(random() * 5) : 1
-      const type = path.route.theme === 'spider' && random() < .7 ? 'spider'
+      const type = path.route.theme === 'rat' && random() < .7 ? 'mouse'
+        : path.route.theme === 'spider' && random() < .7 ? 'spider'
         : crawlers[Math.floor(random() * crawlers.length)]
       const phase = random() * Math.PI * 2
       for (let i = 0; i < count && d < limit; i++) {

@@ -6,9 +6,9 @@ Run `npm start` in this directory and open [the game](http://127.0.0.1:8047/).
 
 Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. After 15 minutes of active play, the last tunnel opens into daylight.
 
-Each of the six sections lasts about two and a half minutes. Choose a faster board, a wider magnet or an extra shield at each waterfall. Collect power-ups and golden rolls to build a streak. A crash resets the streak. Graze an obstacle for 75 bonus points. The shrink pickup lets you slip under grates.
+Each of the six sections lasts about two and a half minutes. Choose a faster board, sharper steering or an extra shield at each waterfall. Graze a trash island for 75 bonus points. A crash resets your combo.
 
-Clowns on inner tubes drift ahead of you and throw trash. Shoot them before they throw or steer away from the spot they aimed at. A hit costs one heart unless you have a shield. Losing the last heart slows the tube for 2.5 seconds while you recover.
+Clowns on inner tubes drift ahead of you and throw trash. Shoot them with the water gun before they throw or steer away from the spot they aimed at. A hit costs one heart unless you have a shield. Losing the last heart slows the tube for 2.5 seconds while you recover.
 
 Quiet tunnels give you time to line up shots. Later sections have more rapids, shorter gaps between obstacles and faster throws. A rattling drain can signal a surprise clown attack.
 

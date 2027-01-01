@@ -1,11 +1,13 @@
 import * as THREE from './vendor/three.module.min.js'
 import { generator, radius, waterLevel, point, rotation } from './ride.mjs'
 import { sectors } from './sectors.mjs'
-import { crayonArt, drawSigns } from './drawings.mjs'
+import { crayonArt, drawFaces } from './drawings.mjs'
 
 const tau = Math.PI * 2
 const size = 24
 const ringPalette = [0x00f8ff, 0x2462ff, 0xffef14, 0xff260a].map(value => new THREE.Color(value))
+const fixedRings = [0xff190d, 0x9834ff, 0x164fff, 0x00ef5c, 0x00efff, 0xffc414, 0xff2385]
+  .map(value => new THREE.Color(value))
 const uniforms = {
   ringColors: { value: ringPalette.map(color => color.clone()) },
   flow: { value: 0 },
@@ -197,7 +199,7 @@ function graffitiAtlas() {
 
 export async function loadMaterials() {
   const loader = new THREE.TextureLoader()
-  const textures = await Promise.all(['Concrete87', 'Concrete124', 'Concrete605', 'Noise', 'Exit']
+  const textures = await Promise.all(['Concrete87', 'Concrete124', 'Concrete605', 'Noise']
     .map(name => loader.loadAsync('assets/' + name + '.png')))
   for (const texture of textures) {
     texture.wrapS = texture.wrapT = THREE.RepeatWrapping
@@ -218,9 +220,9 @@ export async function loadMaterials() {
     return uvWall
   })
   return {
-    walls, blackWalls, signs: crayonArt(),
+    walls, blackWalls, faces: crayonArt(),
     glow: lampGlow(),
-    rings: uniforms.ringColors.value.map(color => {
+    rings: [...fixedRings, ...uniforms.ringColors.value].map(color => {
       const ring = surface(0xffffff, 3.6)
       ring.uniforms.tint.value = color
       return ring
@@ -229,7 +231,6 @@ export async function loadMaterials() {
     rust: surface(0xa9532e), steel: surface(0x737d77), dark: surface(0x15201e),
     lamp: surface(0xffce86, 4), ultraviolet: surface(0x843eff, 3),
     lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
-    sign: surface(0xffffff, 1, textures[4]),
     tube: surface(0xff5313, .24), stripe: surface(0xffedbf, .32)
   }
 }
@@ -244,11 +245,21 @@ function lighting(path) {
   if (!path.start) return { color: palettes[0], rings: false }
   const random = generator(path.route.seed ^ 0xaff32)
   const intensity = path.sector / (sectors.length - 1)
-  const rings = !path.fork && (path.stage === 1 || (path.stage !== 2 && random() < .26 + intensity * .38))
+  const rings = !path.fork && (path.stage === 1 || (path.stage !== 2 && random() < .42 + intensity * .36))
   const blacklight = !path.fork && !rings && (path.stage === 2 || random() < .2)
   const color = blacklight ? [.15, .02, .72] : sectors[path.sector].light
   const spacing = rings && intensity > .65 ? 3 : rings && intensity > .32 ? 4 : 6
-  return { color, rings, blacklight, spacing }
+  const order = []
+  if (rings) {
+    const count = [1, 1, 2, 2, 3, 4][Math.floor(random() * 6)]
+    if (count === 4) {
+      for (let i = 0; i < 4; i++) order.push(fixedRings.length + i)
+    } else {
+      const available = fixedRings.map((_, index) => index)
+      while (order.length < count) order.push(available.splice(Math.floor(random() * available.length), 1)[0])
+    }
+  }
+  return { color, rings, blacklight, spacing, order }
 }
 
 function passageLights(path) {
@@ -270,7 +281,7 @@ function passageLights(path) {
 function bakeLighting(geometry, material, lights, style) {
   const { position, normal, uv } = geometry.attributes
   const baked = new Float32Array(position.count * 3)
-  const ringLight = style?.rings && new Float32Array(position.count * 4)
+  const ringLight = style?.order?.length === 4 && new Float32Array(position.count * 4)
   const wall = material.defines.WALL
   const water = material.defines.WATER
   const color = style?.color ?? palettes[0]
@@ -293,15 +304,17 @@ function bakeLighting(geometry, material, lights, style) {
       const ring = Math.cos(uv.getY(i) * tau * 4)
       shade = (1 - .78 * pipe) * (1 - .48 * Math.max(0, ring) ** 8)
     }
-    if (ringLight) {
+    if (style?.rings) {
       const distance = water ? uv.getY(i) - style.start : uv.getY(i) * 24
       const ring = Math.round(distance / style.spacing)
       const offset = distance - ring * style.spacing
       const strength = Math.exp(-offset * offset * .34) * (water ? 1.1 : .23)
-      ringLight[i * 4 + (ring + style.shift) % 4] = strength
-      baked[i * 3] = .002
-      baked[i * 3 + 1] = .003
-      baked[i * 3 + 2] = .008
+      const index = style.order[ring % style.order.length]
+      const tint = fixedRings[index]
+      if (ringLight) ringLight[i * 4 + index - fixedRings.length] = strength
+      baked[i * 3] = .002 + (tint?.r ?? 0) * strength
+      baked[i * 3 + 1] = .003 + (tint?.g ?? 0) * strength
+      baked[i * 3 + 2] = .008 + (tint?.b ?? 0) * strength
     } else {
       baked[i * 3] = (.012 + energy * color[0]) * shade
       baked[i * 3 + 1] = (.033 + energy * color[1]) * shade
@@ -411,7 +424,7 @@ function decorate(section, path, start, end, m) {
       }
     }
     if (i % style.spacing === 0 && frame.width === 1) {
-      const band = style.rings ? m.rings[(i / style.spacing + path.stage) % 4] : m.steel
+      const band = style.rings ? m.rings[style.order[(i / style.spacing) % style.order.length]] : m.steel
       section.grid(band, 6, 64, (r, c) => {
         const ring = r * tau / 6, angle = c * tau / 64
         const thickness = style.rings ? .19 : .11
@@ -436,9 +449,6 @@ function decorate(section, path, start, end, m) {
 function portal(section, path, m, wall) {
   const frame = path.frames.at(-1)
   const count = path.route.exits.length
-  if (!count) {
-    section.grid(m.sign, 1, 1, (r, c) => point(frame, (c - .5) * 3.4, 2 + r * 1.06, -3))
-  }
   for (let lane = 0; lane < count; lane++) {
     const center = radius * (2 * lane + 1 - count)
     const ring = new Section()
@@ -506,11 +516,11 @@ function tunnel(path, start, end, m) {
   section.grid(m.water, end - start, 48, (r, c) => point(path.frames[start + r], waterX(r, c), waterLevel),
     (r, c) => [waterX(r, c), path.start + start + r], waterEdge)
   decorate(section, path, start, end, m)
-  drawSigns(section, path, start, end, m.signs)
-  if (end === path.route.length && (path.fork || path.terminal)) portal(section, path, m, wall)
+  drawFaces(section, path, start, m.faces)
+  if (end === path.route.length && path.fork) portal(section, path, m, wall)
   const lights = style.lights.filter(light => light.distance >= start - 12 && light.distance <= end + 12)
   return section.build(lights, {
-    ...style, start: path.start, shift: path.stage
+    ...style, start: path.start
   })
 }
 
@@ -684,7 +694,7 @@ export class World {
     const bank = THREE.MathUtils.clamp((target.yaw - previous.yaw) * .2 - ride.velocity * .003, -.12, .12)
     const bob = .29 * Math.sin(ride.distance * .33 - time * 4) + .13 * Math.sin(ride.distance * .7 - time * 6)
     const shake = Math.max(0, ride.shakeUntil - ride.time)
-    const height = ride.small ? .61 : 1.42
+    const height = 1.42
     this.camera.position.copy(point(frame, ride.offset + shake * .48 * Math.cos(time * 62), waterLevel + height + bob))
     if (ride.finished) {
       this.camera.position.copy(point(ride.path.frames.at(-1), ride.offset, waterLevel + 1.42, escapeTime * 14 - 8))
@@ -699,8 +709,7 @@ export class World {
     this.lastTime = time
     const follow = ride.time === 0 || ride.finished ? 1 : 1 - Math.exp(-dt * 34)
     this.camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
-    this.tube.scale.setScalar(ride.small ? .47 : 1)
-    this.tube.position.set(0, ride.small ? -.49 : -1.02, -.17)
+    this.tube.position.set(0, -1.02, -.17)
     this.tube.rotation.set(.157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
     this.tube.visible = !menu
     this.bubble.visible = !menu && !ride.finished && ride.shields > 0

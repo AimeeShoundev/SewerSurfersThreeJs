@@ -1,7 +1,8 @@
 export const points = {
   cockroach: 10, spider: 20, mouse: 30,
   peekaboo: 100, giggles: 150, balloon: 200, twin: 250,
-  stretch: 300, scribbles: 350, smiley: 400, ringmaster: 1000
+  stretch: 300, scribbles: 350, smiley: 400, ringmaster: 1000,
+  forkhand: 200, bucket: 250, cart: 350, doubleface: 300
 }
 const bestKey = 'sewer-surfer.personal-best'
 
@@ -9,7 +10,7 @@ export class RunScore {
   constructor() {
     this.kills = Object.fromEntries(Object.keys(points).map(type => [type, 0]))
     this.health = 3
-    this.streak = this.bonus = this.nearMisses = 0
+    this.bonus = this.nearMisses = 0
     this.recoverAt = 0
     this.lastDefeat = -Infinity
     this.defeated = new WeakSet()
@@ -31,7 +32,7 @@ export class RunScore {
 
   crash(ride, direction = 0) {
     if (ride.time < this.recoverAt) return false
-    this.streak = this.combo = 0
+    this.combo = 0
     if (ride.shields) {
       ride.shields--
       this.recoverAt = ride.time + .6
@@ -43,13 +44,6 @@ export class RunScore {
     ride.shakeUntil = ride.time + .26
     ride.shove = direction * 12
     return true
-  }
-
-  collect(type) {
-    this.streak++
-    const award = (type === 'gold' ? 250 : 40) * Math.min(this.streak, 5)
-    this.bonus += award
-    return award
   }
 
   shot(enemy, time, defeated = true) {

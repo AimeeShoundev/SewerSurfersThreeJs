@@ -245,8 +245,6 @@ function updateHud() {
   display(ui.health, '♥'.repeat(score.health) + '♡'.repeat(3 - score.health) + (ride.shields ? ' ◈' + ride.shields : ''))
   const damaged = ride.shakeUntil > ride.time
   if (ui.damage.hidden === damaged) ui.damage.hidden = !damaged
-  display(ui.streak, 'Streak ' + score.streak + '×')
-  if (ui.streak.hidden !== (score.streak < 2)) ui.streak.hidden = score.streak < 2
   if (ui.speedLines.hidden === ride.boosting) ui.speedLines.hidden = !ride.boosting
   if (score.combo === lastCombo) return
   ui.combo.hidden = score.combo < 2
@@ -289,7 +287,7 @@ function frame(now) {
     const sector = ride.sector
     ride.advance(dt, direction ?? 0, direction === 0, brake)
     score.update(ride.distance, ride.time)
-    obstacles.update(ride, score, dt)
+    obstacles.update(ride, score)
     clowns.update(ride, score, dt, environment)
     targets.update(ride, dt)
     updateHud()
@@ -312,7 +310,7 @@ try {
   const [materials, models, puppets] = await Promise.all([loadMaterials(), loadModels(), loadPuppets()])
   world = new World(materials)
   targets = new Targets(world, models)
-  obstacles = new Obstacles(world, models, feedback)
+  obstacles = new Obstacles(world, feedback)
   clowns = new Clowns(world, puppets, feedback)
   gun = new Gun(world.camera, models.pistol)
   // Only the imported standard materials respond to these lights.

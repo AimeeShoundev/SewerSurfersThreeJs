@@ -26,9 +26,9 @@ export class AudioEnvironment {
     })
     this.splash = buffer(context, .43, t => noise() * Math.sin(Math.PI * t / .43) * Math.exp(-t * 5))
     this.drip = buffer(context, .21, t => Math.sin(2 * Math.PI * (830 * t + 2100 * t * t)) * Math.exp(-t * 33))
-    this.shot = buffer(context, .16, t => {
-      const punch = Math.sin(2 * Math.PI * (75 * t + 2 * (1 - Math.exp(-t * 60))))
-      return (punch * .6 + noise() * Math.exp(-t * 50)) * Math.exp(-t * 22)
+    this.shot = buffer(context, .27, t => {
+      const spray = noise() * (.7 + .2 * Math.sin(t * 108))
+      return spray * Math.min(1, t * 160) * Math.exp(-t * 11)
     })
     this.reward = buffer(context, .24, t => {
       const tone = Math.sin(2 * Math.PI * 660 * t) + .54 * Math.sin(2 * Math.PI * 990 * t)
