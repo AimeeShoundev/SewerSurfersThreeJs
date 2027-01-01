@@ -1,4 +1,4 @@
-// Each five-minute section has its own lighting and encounter mix.
+// Each section has its own lighting and encounter mix.
 export const sectors = [
   { name: 'Copper Inlet', light: [1, .55, .24], obstacles: ['gator', 'pipe', 'raft'] },
   { name: 'Floodgate', light: [.12, .66, 1], obstacles: ['fan', 'pipe', 'grate'] },
@@ -7,7 +7,7 @@ export const sectors = [
   { name: 'Acid Falls', light: [.15, 1, .38], obstacles: ['raft', 'fan', 'pipe', 'gator'] },
   { name: 'Daylight Run', light: [1, .83, .48], obstacles: ['gator', 'fan', 'grate', 'raft'] }
 ]
-export const sectionSeconds = 300
+export const sectionSeconds = 150
 
 export const themes = {
   regular: { hints: ['NO CLOWNS!', 'TURN BACK!'], part: 'bass' },

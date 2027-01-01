@@ -11,6 +11,10 @@ const tau = 2 * Math.PI
 const frequency = midi => 440 * 2 ** ((midi - 69) / 12)
 
 export const parts = {
+  organ: ['calliope', 'circus'],
+  strings: ['scratch', 'fiddle'],
+  hum: ['hush', 'choir'],
+  boss: ['heavy', 'stomp'],
   bass: ['rubber', 'sub'],
   groove: ['clav', 'shaker'],
   lead: ['reed', 'glass'],
@@ -54,6 +58,12 @@ function synthesize(name, beat) {
         const bend = .12 * Math.sin(32 * t) * Math.min(1, t * 4)
         return Math.sin(p + bend + .65 * Math.sin(2 * p) * Math.exp(-t * 9)) * Math.exp(-t * 3)
       }
+      if (type === 'organ') {
+        const tone = Math.sin(p) + .5 * Math.sin(2 * p) + .23 * Math.sin(3 * p)
+        return Math.tanh(tone * 1.9) * (.85 + .15 * Math.sin(t * 33))
+      }
+      if (type === 'strings') return Math.sin(p + .8 * Math.sin(2 * p + t * 12)) * (.5 + .5 * Math.sin(26 * t))
+      if (type === 'hum') return Math.sin(p + .12 * Math.sin(28 * t)) * Math.sin(Math.PI * t / length)
       const decay = Math.exp(-t * (type === 'clav' ? 17 : 7))
       return decay * Math.sin(p + Math.sin(p * 2.01) * 1.6 * Math.exp(-t * 14))
     })
@@ -88,7 +98,17 @@ function synthesize(name, beat) {
     const answer = bar >= 2
     const chord = bar % 2 ? [55, 59, 62, 65, 69] : [53, 57, 60, 62, 64]
     const scale = bar % 2 ? [67, 69, 71, 74, 77] : [62, 64, 65, 69, 72]
-    if (name === 'rubber' || name === 'sub') {
+    if (name === 'calliope' || name === 'circus') {
+      const melody = name === 'calliope' ? [0, 2, 4, 1, 3] : [4, 2, 1, 0, 3]
+      melody.forEach((n, i) => note(start + [0, 3, 6, 10, 13][i], scale[n], .23, .7, 'organ'))
+    } else if (name === 'scratch' || name === 'fiddle') {
+      for (const step of [1, 4, 7, 12]) note(start + step, chord[step % 5] + (name === 'scratch' ? 12 : 0), .3, .6, 'strings')
+    } else if (name === 'hush' || name === 'choir') {
+      note(start, chord[1] + 12, 1.5, .6, 'hum')
+      note(start + 5, chord[name === 'hush' ? 2 : 4] + 12, 1.1, .4, 'hum')
+    } else if (name === 'heavy' || name === 'stomp') {
+      for (const step of name === 'heavy' ? [0, 3, 8, 14] : [0, 4, 7, 11]) drum(start + step, 'tom', 1, .58)
+    } else if (name === 'rubber' || name === 'sub') {
       const pattern = name === 'rubber' ? [[0, 0], [3, 12], [6, 7], [8, 0], [11, 10], [14, 12]]
         : [[0, 0], [5, 0], [7, 12], [10, 7], [13, 0]]
       for (const [step, offset] of pattern) {

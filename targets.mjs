@@ -44,19 +44,40 @@ export class Targets {
     if (this.paths.has(path)) return this.paths.get(path)
     const random = generator(path.route.seed ^ 0x65339)
     const enemies = []
-    // More crawlers per metre in each successive tunnel, independent of
-    // the branch length. Only nearby targets get a live model.
-    const density = 1 + path.stage / 145
-    for (let d = path.start ? 8 : 17; d < path.route.length - 5; d += (9 + random() * 3) / density) {
-      const index = enemies.length
-      const opening = path.start === 0 && index < 3
-      const type = opening ? crawlers[index] : crawlers[Math.floor(random() * crawlers.length)]
-      const phase = opening ? [-.86, 1.4, 0][index] : index * 2.4 + random() * .6
+    const add = (type, d, phase) => {
       enemies.push({
         type, position: new THREE.Vector3(), origin: d, phase, age: 0,
         speed: .95 + random() * 1.05, rate: .32 + random() * .28,
         distance: path.start + d, defeated: false
       })
+    }
+    // A tunnel can be nearly empty, or have several pockets of activity.
+    const abundance = random()
+    const density = (.35 + abundance * 1.55) * (1 + path.sector * .16 + path.stage / 550)
+    const limit = path.route.length - 5
+    let d = 7 + random() * 15
+    if (!path.start) {
+      // Introduce all three species in a loose group near the first drain.
+      d = 15 + random() * 8
+      const phase = random() * 6.28
+      for (const type of crawlers) {
+        add(type, d, phase + (random() - .5) * .9)
+        d += 1.5 + random() * 3
+      }
+      d += 12 + random() * 32
+    }
+    while (d < limit) {
+      const swarm = random() < .28 + abundance * .38
+      const count = swarm ? 3 + Math.floor(random() * 5) : 1
+      const type = path.route.theme === 'spider' && random() < .7 ? 'spider'
+        : crawlers[Math.floor(random() * crawlers.length)]
+      const phase = random() * Math.PI * 2
+      for (let i = 0; i < count && d < limit; i++) {
+        const kind = random() < .8 ? type : crawlers[Math.floor(random() * crawlers.length)]
+        add(kind, d, phase + (random() - .5) * .67)
+        d += 1.3 + random() * 2.3
+      }
+      d += (9 + random() * 42) / density
     }
     this.paths.set(path, enemies)
     return enemies
@@ -80,7 +101,7 @@ export class Targets {
       for (const path of [ride.path, ...ride.next]) {
         for (const enemy of this.forPath(path)) {
           const ahead = enemy.distance - ride.distance
-          if (enemy.defeated || ahead < 1 || ahead > 48) continue
+          if (enemy.defeated || ahead < 1 || ahead > 48 || visible.size >= 24) continue
           visible.add(enemy)
           if (!this.active.has(enemy)) this.spawn(enemy)
           crawl(enemy, path, dt)
@@ -104,8 +125,11 @@ export class Targets {
     let mesh
     for (const enemy of [...this.active, ...clowns.active]) {
       if (!enemy.object.visible) continue
-      const hit = this.ray.intersectObject(enemy.object).find(item =>
-        item.object.isMesh && item.object.visible && item.object.parent.visible)
+      const hit = this.ray.intersectObject(enemy.object).find(item => {
+        const object = item.object
+        if (!object.isMesh || !object.visible || !object.parent.visible) return false
+        return !object.material.userData.contains || object.material.userData.contains(item.uv)
+      })
       if (!hit || hit.distance >= distance) continue
       nearest = enemy
       mesh = hit.object
@@ -114,7 +138,7 @@ export class Targets {
     if (!nearest) return null
     // Reject shots through pipework, concrete and the fork dividers.
     this.ray.far = distance
-    const blocked = this.ray.intersectObjects([...sections.values()]).length > 0
+    const blocked = this.ray.intersectObjects([...sections.values()]).some(item => !item.object.material.transparent)
     this.ray.far = Infinity
     if (blocked) return null
     if (clowns.active.has(nearest)) return { enemy: nearest, mesh }

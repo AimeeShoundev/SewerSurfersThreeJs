@@ -1,6 +1,7 @@
 import * as THREE from './vendor/three.module.min.js'
 import { generator, radius, waterLevel, point, rotation } from './ride.mjs'
 import { sectors } from './sectors.mjs'
+import { crayonArt, drawSigns } from './drawings.mjs'
 
 const tau = Math.PI * 2
 const size = 24
@@ -67,11 +68,15 @@ const fragmentShader = `
       float foam = smoothstep(.68,.85,waves + .48 * exp(-detail.x * 1.6) + .075 * rush);
       float streaks = texture2D(map, vec2(p.x * .55, p.y * .025 - clock * .11)).r;
       foam += smoothstep(.69,.89,streaks) * (.25 + .38 * rush);
-      vec3 color = mix(vec3(.002,.009,.013), vec3(.009,.052,.064), waves);
-      color += illumination * (.035 + .28 * waves);
-      color += pow(ripples, 6.) * (illumination * 2.4 + vec3(.018,.065,.075));
-      color += min(1., foam) * (vec3(.024,.064,.078) + illumination * .58);
-      color += pow(streaks, 7.) * illumination * 1.7;
+      float muck = texture2D(map, p * vec2(.11,.034) + vec2(roll * .09, grain * .035)).r;
+      vec3 color = mix(vec3(.033,.024,.006), vec3(.105,.119,.018), waves);
+      color = mix(color, vec3(.14,.077,.021), smoothstep(.35,.84,muck));
+      float scum = smoothstep(.62,.79, .48 * muck + .33 * roll + .19 * grain + .18 * exp(-detail.x));
+      color += scum * vec3(.12,.16,.026);
+      color += illumination * (.018 + .14 * waves);
+      color += pow(ripples, 7.) * (illumination * 1.55 + vec3(.07,.059,.025));
+      color += min(1., foam) * (vec3(.12,.108,.04) + illumination * .48);
+      color += pow(streaks, 7.) * illumination * 1.15;
     #else
       vec3 n = normalize(normalWS);
       vec3 color = tint * (illumination + glow);
@@ -213,7 +218,7 @@ export async function loadMaterials() {
     return uvWall
   })
   return {
-    walls, blackWalls,
+    walls, blackWalls, signs: crayonArt(),
     glow: lampGlow(),
     rings: uniforms.ringColors.value.map(color => {
       const ring = surface(0xffffff, 3.6)
@@ -224,7 +229,7 @@ export async function loadMaterials() {
     rust: surface(0xa9532e), steel: surface(0x737d77), dark: surface(0x15201e),
     lamp: surface(0xffce86, 4), ultraviolet: surface(0x843eff, 3),
     lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
-    sky: surface(0xb6faff, 2), sign: surface(0xffffff, 1, textures[4]),
+    sign: surface(0xffffff, 1, textures[4]),
     tube: surface(0xff5313, .24), stripe: surface(0xffedbf, .32)
   }
 }
@@ -238,7 +243,7 @@ const palettes = [
 function lighting(path) {
   if (!path.start) return { color: palettes[0], rings: false }
   const random = generator(path.route.seed ^ 0xaff32)
-  const intensity = Math.min(1, path.stage / 300)
+  const intensity = path.sector / (sectors.length - 1)
   const rings = !path.fork && (path.stage === 1 || (path.stage !== 2 && random() < .26 + intensity * .38))
   const blacklight = !path.fork && !rings && (path.stage === 2 || random() < .2)
   const color = blacklight ? [.15, .02, .72] : sectors[path.sector].light
@@ -364,7 +369,7 @@ class Section extends THREE.Group {
       if (batch.detail.length) geometry.setAttribute('detailUV', new THREE.Float32BufferAttribute(batch.detail, 2))
       geometry.setIndex(batch.indices)
       geometry.computeVertexNormals()
-      bakeLighting(geometry, material, lights, style)
+      if (material.isShaderMaterial) bakeLighting(geometry, material, lights, style)
       this.add(new THREE.Mesh(geometry, material))
     }
     this.batches.clear()
@@ -432,7 +437,6 @@ function portal(section, path, m, wall) {
   const frame = path.frames.at(-1)
   const count = path.route.exits.length
   if (!count) {
-    section.grid(m.sky, 1, 1, (r, c) => point(frame, c * 10 - 5, r * 10 - 5))
     section.grid(m.sign, 1, 1, (r, c) => point(frame, (c - .5) * 3.4, 2 + r * 1.06, -3))
   }
   for (let lane = 0; lane < count; lane++) {
@@ -502,6 +506,7 @@ function tunnel(path, start, end, m) {
   section.grid(m.water, end - start, 48, (r, c) => point(path.frames[start + r], waterX(r, c), waterLevel),
     (r, c) => [waterX(r, c), path.start + start + r], waterEdge)
   decorate(section, path, start, end, m)
+  drawSigns(section, path, start, end, m.signs)
   if (end === path.route.length && (path.fork || path.terminal)) portal(section, path, m, wall)
   const lights = style.lights.filter(light => light.distance >= start - 12 && light.distance <= end + 12)
   return section.build(lights, {
@@ -568,6 +573,75 @@ function updateSpray(droplets, ride, time) {
   positions.needsUpdate = true
 }
 
+// The last tunnel opens onto a sunlit river. Keep the scenery in the
+// exit's local frame so it lines up with the water on every route.
+function daylight() {
+  const river = new THREE.Group()
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(78, 32, 20), new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    vertexShader: `
+      varying vec3 direction;
+      void main() {
+        direction = position;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec3 direction;
+      void main() {
+        vec3 ray = normalize(direction);
+        vec3 sky = mix(vec3(1., .91, .72), vec3(.12, .56, .94), smoothstep(0., .48, ray.y));
+        float sun = max(0., dot(ray, normalize(vec3(.28, .28, -1.))));
+        sky += vec3(1., .74, .31) * (pow(sun, 60.) + smoothstep(.997, .998, sun));
+        gl_FragColor = vec4(sky, 1.);
+      }`
+  }))
+  sky.position.z = -12
+  river.add(sky)
+  const water = new THREE.Mesh(new THREE.PlaneGeometry(100, 90), new THREE.ShaderMaterial({
+    uniforms: { clock: uniforms.clock },
+    vertexShader: `
+      varying vec2 p;
+      void main() {
+        p = position.xy;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      varying vec2 p;
+      uniform float clock;
+      void main() {
+        float ripple = sin(p.y * 9. + clock * 4. + sin(p.x * 3. + p.y)) + sin(p.y * 24. - clock * 6. + p.x * 4.);
+        vec3 color = mix(vec3(.06, .37, .35), vec3(.52, .83, .91), smoothstep(-43., 20., -p.y));
+        float glare = exp(-abs(p.x - (45. - p.y) * .28) * .22);
+        gl_FragColor = vec4(color + ripple * .055 + glare * smoothstep(.8, 1.9, ripple), 1.);
+      }`
+  }))
+  water.rotation.x = -Math.PI / 2
+  water.position.set(0, waterLevel, -45)
+  river.add(water)
+  const random = generator(23)
+  const hill = new THREE.DodecahedronGeometry(1)
+  const tree = new THREE.ConeGeometry(1, 1, 7)
+  const grass = new THREE.MeshLambertMaterial({ color: 0x8bb44b })
+  const pine = new THREE.MeshLambertMaterial({ color: 0x397c49 })
+  const sun = new THREE.DirectionalLight(0xffe6c1, 2.2)
+  sun.position.set(4, 6, -2)
+  river.add(sun, new THREE.HemisphereLight(0xc2e6ff, 0xa3b69b, 1.7))
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 12; i++) {
+      const bank = new THREE.Mesh(hill, grass)
+      bank.position.set(side * (14 + random() * 4), waterLevel - 2, -5 - i * 6)
+      bank.scale.set(9, 4 + random() * 5, 10)
+      river.add(bank)
+      const fir = new THREE.Mesh(tree, pine)
+      fir.position.copy(bank.position)
+      fir.position.y += bank.scale.y + 1
+      fir.scale.set(2.5, 6 + random() * 6, 2.5)
+      river.add(fir)
+    }
+  }
+  return river
+}
+
 export class World {
   sections = new Map()
   scene = new THREE.Scene()
@@ -589,6 +663,17 @@ export class World {
   update(ride, time, menu, escapeTime = 0) {
     const position = ride.position - (ride.finished ? 8 : 0)
     const frame = ride.path.sample(position)
+    const showExit = ride.path.terminal && ride.path.route.length - position < 60
+    if (showExit) {
+      if (!this.river) {
+        this.river = daylight()
+        this.scene.add(this.river)
+      }
+      const exit = ride.path.frames.at(-1)
+      this.river.position.copy(exit.center)
+      this.river.rotation.copy(rotation(exit))
+    }
+    if (this.river) this.river.visible = showExit
     const ahead = position + 5
     const target = ahead > ride.path.route.length && ride.next.length
       ? ride.next[ride.lane].sample(ahead - ride.path.route.length) : ride.path.sample(ahead)
@@ -607,6 +692,7 @@ export class World {
     } else this.scene.background.set(0x030f13)
     const view = rotation(frame)
     view.x -= .16 + (target.pitch - frame.pitch) * .35
+    if (ride.finished) view.x = -ride.path.frames.at(-1).pitch + .07
     view.y -= turn * .46 + ride.velocity * .004
     view.z = bank + shake * .23 * Math.sin(time * 55)
     const dt = time - (this.lastTime ?? time)

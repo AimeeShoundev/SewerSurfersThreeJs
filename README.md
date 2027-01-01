@@ -4,7 +4,11 @@ This Three.js port of the Unity game runs locally with Node.js and a WebGL 2 bro
 
 Run `npm start` in this directory and open [the game](http://127.0.0.1:8047/).
 
-Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. The exit appears after 30 minutes of active play.
+Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. After 15 minutes of active play, the last tunnel opens into daylight.
+
+Each of the six sections lasts about two and a half minutes. Choose a faster board, a wider magnet or an extra shield at each waterfall. Follow coin arcs to build a collection streak. A crash resets the streak. Graze an obstacle for 75 bonus points. The shrink pickup lets you slip under grates.
+
+Watch the drains for paper clowns. Shoot their paper bodies or balloons and steer around their hands and strings. At the exit, shoot the Ringmaster three times or ride between its hands.
 
 On touchscreens, hold the left, middle, or right part of the view to steer.
 

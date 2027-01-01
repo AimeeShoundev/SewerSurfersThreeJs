@@ -48,6 +48,7 @@ canvas { cursor: crosshair }
   to { opacity: 0; transform: translate(-50%, -50%) translateY(-60px) }
 }
 #results { width: min(340px, 100%); text-align: left; font-variant-numeric: tabular-nums }
+#results > strong:first-child { display: block }
 #record { color: var(--lime); letter-spacing: .08em; font-size: 15px }
 .final { display: flex; justify-content: space-between; align-items: baseline; font-size: 21px; margin: 10px 0 }
 #finalScore { color: var(--lime); font-size: 44px; font-weight: 900 }
@@ -70,7 +71,7 @@ dd { margin: 0; text-align: right }
   #start { padding: 9px; margin: 3vh 0; font-size: 18px }
   p { font-size: 15px }
 }
-@media (max-width: 580px), (max-height: 520px) {
+@media (max-width: 580px), (max-height: 580px) {
   #pause { padding: 10px 14px }
   #mute { left: calc(3vw + 46px); padding: 10px 0; width: 36px }
   dl { gap: 4px; font-size: 13px }

@@ -191,7 +191,7 @@ export class Ride extends EventTarget {
     this.time += step / this.speed
     this.position += step
 
-    // Finish at the end of the current tunnel after 30 active minutes.
+    // Finish at the end of the current tunnel after the active time limit.
     // A fork already in progress still leads to its chosen passage.
     if (this.time >= runDuration && !fork && !this.approaching && this.next.length) {
       this.path.route.exits = []

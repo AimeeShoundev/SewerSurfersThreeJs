@@ -4,6 +4,17 @@ import { Puppet, types } from './puppets.mjs'
 
 const { clamp, smoothstep } = THREE.MathUtils
 
+const rim = new THREE.TorusGeometry(1.55, .16, 8, 36)
+const hole = new THREE.CircleGeometry(1.53, 36)
+const iron = new THREE.MeshStandardMaterial({ color: 0x80472d, roughness: .8 })
+const darkness = new THREE.MeshBasicMaterial({ color: 0x020606, side: THREE.DoubleSide })
+
+function drainMouth() {
+  const mouth = new THREE.Group()
+  mouth.add(new THREE.Mesh(rim, iron), new THREE.Mesh(hole, darkness))
+  return mouth
+}
+
 // A single, reusable batch of torn paper and crayon chips.
 class Scraps {
   constructor(scene) {
@@ -80,7 +91,7 @@ export class Clowns {
         add('peekaboo', 35, -1, 3.1)
         add('giggles', 72, 1, 3.4)
       } else {
-        const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .42 + path.stage / 1050
+        const chance = theme === 'clown' ? .95 : theme === 'mystery' ? .8 : .42 + path.sector * .05
         const first = theme === 'boss' ? 'ringmaster' : theme === 'treasure' ? 'balloon'
           : theme === 'secret' ? 'smiley' : types[Math.floor(random() * 7)]
         for (let d = 34; d < path.route.length - 12; d += 43 + random() * 52) {
@@ -88,7 +99,8 @@ export class Clowns {
             const type = d === 34 ? first : types[Math.floor(random() * 7)]
             const side = random() < .5 ? 1 : -1
             const size = type === 'ringmaster' ? 5.4 : 2.65 + random() * 1.5
-            const extra = { soggy: random() < .15, hanging: type === 'stretch' || type === 'twin' || random() < .28 }
+            const soggy = type !== 'peekaboo' && random() < .15
+            const extra = { soggy, hanging: soggy || type === 'stretch' || random() < .28 }
             if (type === 'twin') {
               const decoy = random() < .5
               add(type, d, side, size, { decoy })
@@ -98,12 +110,16 @@ export class Clowns {
               if (type === 'ringmaster') {
                 add('giggles', d + 6, -side, 2.1)
                 add('peekaboo', d + 10, side, 2.4)
-              } else if (random() < .08) {
-                add('twin', d + 4, -side, 2.4, { hanging: true })
               }
             }
           }
         }
+      }
+    }
+    // A rare miniature puppet flotilla drifts past in its own paper boats.
+    if (!path.fork && path.route.length > 90 && path.start && random() < .045) {
+      for (let i = 0; i < 3; i++) {
+        add(types[i === 0 ? 6 : i === 1 ? 1 : 5], 48 + i * 3, i % 2 ? 1 : -1, 1.45, { boat: true })
       }
     }
     this.paths.set(path, list)
@@ -112,14 +128,19 @@ export class Clowns {
 
   spawn(enemy) {
     const model = this.pool.get(enemy.type)?.pop() ?? new Puppet(this.art, enemy.type)
-    model.reset(enemy.size, enemy.hanging)
+    model.reset(enemy.size, enemy.hanging, enemy.boat)
     enemy.model = model
     enemy.object = model.root
     this.world.scene.add(model.root)
+    if (enemy.type === 'peekaboo') {
+      model.drain ??= drainMouth()
+      this.world.scene.add(model.drain)
+    }
   }
 
   release(model) {
     model.root.removeFromParent()
+    model.drain?.removeFromParent()
     if (!this.pool.has(model.type)) this.pool.set(model.type, [])
     this.pool.get(model.type).push(model)
   }
@@ -135,11 +156,19 @@ export class Clowns {
     let roll = 0
     let turn = 0
     let strength = 0
-    if (type === 'peekaboo') {
+    if (enemy.boat) {
+      y = waterLevel + .68 + .15 * swing
+      x = side * 1.55 + .3 * swing
+      roll = swing * .14
+    } else if (type === 'peekaboo') {
+      model.drain.position.copy(point(frame, side * 3.98, -.66))
+      model.drain.rotation.copy(rotation(frame))
+      model.drain.rotateY(-side * 1.17)
       const pop = smoothstep(ahead, 6, 12) * (1 - smoothstep(ahead, 22, 29))
-      x = side * (5.2 - pop * 3.5)
-      y += .5 * swing
-      turn = side * .6
+      x = side * (4.1 - pop * 2.55)
+      y = -.66 + pop * .5 * swing
+      turn = -side * (1 - pop) * 1.17
+      model.root.scale.setScalar(enemy.size * (.72 + .28 * pop))
       model.root.visible = pop > .06
     } else if (type === 'giggles' || type === 'scribbles') {
       const fast = type === 'scribbles'
@@ -168,17 +197,21 @@ export class Clowns {
       y += .38 * Math.sin(t * 3) - close * .8
       roll += swing * .28
     }
-    if (enemy.soggy && type !== 'ringmaster') y = waterLevel + .7
+    if (enemy.soggy && type !== 'ringmaster') {
+      y = waterLevel + .7
+      roll = swing * .12
+    }
     enemy.x = x
     enemy.y = y
-    const lunge = type === 'smiley' || enemy.hanging ? 3 * close : 0
+    const lunge = enemy.boat ? -enemy.age * 5 : type === 'smiley' || enemy.hanging ? 3 * close : 0
     enemy.position.copy(point(frame, x, y, -lunge))
     model.root.position.copy(enemy.position)
     model.root.rotation.copy(rotation(frame))
     model.root.rotateZ(roll)
     model.root.rotateY(turn)
     const look = Math.atan2(ride.offset - x, Math.max(1, ahead))
-    model.pose(ride.time, phase, strength, look, y)
+    const reach = enemy.boat ? 0 : enemy.final ? 1 : 1 - smoothstep(ahead, 2, 14)
+    model.pose(ride.time, phase, strength, look, y, reach, (ride.offset - x) / 2.2, enemy.final)
     if (type === 'smiley' && close < .01) model.paper.rotation.set(0, 0, 0)
   }
 
@@ -204,16 +237,17 @@ export class Clowns {
           this.spawn(enemy)
           audio?.clownSound(enemy.type, enemy.side)
         }
+        enemy.age = (enemy.age ?? 0) + dt
         this.pose(enemy, path, ride, ahead)
         visible.add(enemy)
-        if (path === ride.path && !enemy.passed && ahead < 2) {
+        if (path === ride.path && !enemy.passed && ahead < 3 && enemy.object.visible) {
           enemy.passed = true
-          const delta = Math.abs(ride.offset - enemy.x)
-          const gap = enemy.final ? 1.55 - delta : delta - (enemy.type === 'stretch' ? 2 : 1.05)
-          if (gap < 0 && (enemy.hanging || enemy.soggy || enemy.type === 'smiley')) {
+          const gap = enemy.model.grabGap(path.sample(enemy.d), ride.offset)
+          if (gap < 0) {
             if (score.crash(ride, -enemy.side)) this.feedback(enemy.position, 0, 'HIT!')
           } else if (gap >= 0 && gap < .65) {
             score.bonus += 75
+            score.nearMisses++
             this.feedback(enemy.position, 75, 'PERFECT DODGE!')
           }
         }

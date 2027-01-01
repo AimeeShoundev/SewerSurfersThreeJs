@@ -2,7 +2,8 @@ import { createBeat, tick, duration } from './library.mjs'
 import { nextSong } from './beats.mjs'
 import { assignLayers } from './tunnels.mjs'
 
-const levels = { bass: .82, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36 }
+const levels = { bass: .82, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36,
+  organ: .5, strings: .44, hum: .54, boss: .6 }
 const beatLevels = [.72, .48, .32, .36, .26, .22, .2]
 const lift = [1, 1.02, 1.04, 1.07, 1.1, 1.12, 1.14]
 const fills = [[0], [0, 3], [0, 3, 7], [0, 2, 5, 7], [0, 2, 3, 7, 10], [0, 2, 3, 7, 10, 12]]

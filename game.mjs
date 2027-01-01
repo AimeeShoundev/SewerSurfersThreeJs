@@ -1,4 +1,4 @@
-import { DirectionalLight, HemisphereLight, WebGLRenderer } from './vendor/three.module.min.js'
+import { DirectionalLight, HemisphereLight, Vector3, WebGLRenderer } from './vendor/three.module.min.js'
 import { createLibrary } from './music/library.mjs'
 import { MusicManager } from './music/manager.mjs'
 import { AudioEnvironment } from './music/environment.mjs'
@@ -115,7 +115,14 @@ function start() {
     updateHud()
   }
   startAudio()
+  ride.addEventListener('enter', rewardTunnel)
   changeState('playing')
+}
+
+function rewardTunnel() {
+  if (ride.path.route.theme !== 'secret') return
+  score.bonus += 500
+  feedback(world.camera.position.clone().add(world.camera.getWorldDirection(new Vector3()).multiplyScalar(8)), 500, 'SECRET TUNNEL!')
 }
 
 function pause() {
@@ -256,9 +263,14 @@ function showResults() {
   ui.finalDistance.textContent = Math.floor(score.distance) + ' m'
   ui.accuracy.textContent = score.accuracy + '%'
   ui.highest.textContent = score.highest ? score.highest + '×' : '—'
-  ui.hits.textContent = score.hits
-  for (const type of ['spider', 'mouse', 'cockroach']) ui[type].textContent = score.kills[type]
-  ui.clowns.textContent = score.hits - score.kills.spider - score.kills.mouse - score.kills.cockroach
+  const defeated = Object.values(score.kills).reduce((sum, count) => sum + count, 0)
+  let pests = 0
+  for (const type of ['spider', 'mouse', 'cockroach']) {
+    ui[type].textContent = score.kills[type]
+    pests += score.kills[type]
+  }
+  ui.hits.textContent = defeated
+  ui.clowns.textContent = defeated - pests
   ui.coins.textContent = score.coins
   ui.nearMisses.textContent = score.nearMisses
 }

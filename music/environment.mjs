@@ -38,6 +38,14 @@ export class AudioEnvironment {
       const metal = Math.sin(1560 * t) + .6 * Math.sin(2671 * t) + .28 * Math.sin(4153 * t)
       return metal * Math.exp(-t * 9) * Math.min(1, 500 * t)
     })
+    this.rip = buffer(context, .36, t => noise() * (.5 + .45 * Math.sin(t * 105)) * Math.exp(-t * 9))
+    this.pop = buffer(context, .16, t => (noise() + Math.sin(850 * t)) * Math.exp(-t * 39))
+    this.whisper = buffer(context, .87, t => noise() * Math.sin(t * 64) * Math.sin(t * Math.PI / .87))
+    this.laugh = buffer(context, 1.2, t => {
+      const pulse = t % .21
+      const phase = 2 * Math.PI * (400 * t + 7 * Math.sin(9 * t) + .45 * Math.sin(46 * t))
+      return (Math.sin(phase) + .5 * Math.sin(phase * 2) + noise() * .28) * Math.sin(pulse * Math.PI / .21) * (1 - t / 1.2)
+    })
     const reverb = context.createConvolver()
     reverb.buffer = buffer(context, 1.3, t => noise() * Math.exp(-t * 4.5))
     const wet = context.createGain()
@@ -87,6 +95,12 @@ export class AudioEnvironment {
 
   fire(pan) {
     this.effect(this.shot, .35, pan * .5)
+  }
+
+  clownSound(type, side) {
+    const sound = type === 'pop' ? this.pop : type === 'rip' ? this.rip
+      : type === 'smiley' ? this.whisper : type === 'giggles' || type === 'ringmaster' ? this.laugh : this.rip
+    this.effect(sound, type === 'pop' || type === 'rip' ? .45 : .14, side * .8, .78 + this.random() * .5)
   }
 
   update(ride) {
