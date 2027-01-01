@@ -7,12 +7,17 @@ import { World, loadMaterials } from './world.mjs'
 import { RunScore } from './score.mjs'
 import { Targets } from './targets.mjs'
 import { Gun, loadModels } from './models.mjs'
+import { Obstacles } from './obstacles.mjs'
+import { sectors } from './sectors.mjs'
+import { loadPuppets } from './puppets.mjs'
+import { Clowns } from './clowns.mjs'
 
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), el => [el.id, el]))
 if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
 const keys = new Set()
 const pointers = new Map()
-let world, targets, gun, renderer, audio, master, soundtrack, environment, music, bank
+let world, targets, clowns, obstacles, gun, renderer, audio, master, soundtrack, environment, music, bank
+let escapeTime = 0
 let score = new RunScore()
 let lastCombo = 0
 const taps = new Map()
@@ -56,7 +61,7 @@ function startAudio() {
     environment = new AudioEnvironment(audio, master)
   }
   audio.resume()
-  if (state === 'paused') return
+  if (state === 'paused' || state === 'upgrade') return
   music?.stop()
   music = new MusicManager(audio, bank, soundtrack)
   music.start(ride)
@@ -83,13 +88,15 @@ function changeState(next) {
   pointers.clear()
   taps.clear()
   ui.feedback.replaceChildren()
-  ui.menu.hidden = playing
+  ui.menu.hidden = playing || state === 'upgrade' || state === 'escaping'
+  ui.upgrades.hidden = state !== 'upgrade'
   ui.hud.hidden = !playing
   const finished = state === 'finished'
   ui.controls.hidden = ui.description.hidden = ui.title.hidden = ui.settings.hidden = finished
   ui.results.hidden = !finished
   ui.start.textContent = finished ? 'Play Again' : state === 'paused' ? 'Resume' : 'Start run   →'
-  if (state === 'paused') audio?.suspend()
+  if (state === 'paused' || state === 'upgrade') audio?.suspend()
+  if (state === 'upgrade') ui.sectorName.textContent = sectors[ride.sector].name
   if (state === 'finished') {
     showResults()
     environment?.stop()
@@ -104,6 +111,7 @@ function start() {
   if (ride.finished) {
     ride = new Ride((ride.seed + 1) >>> 0)
     score = new RunScore()
+    escapeTime = 0
     updateHud()
   }
   startAudio()
@@ -115,6 +123,14 @@ function pause() {
 }
 
 ui.start.onclick = start
+for (const button of ui.upgrades.querySelectorAll('button')) {
+  button.onclick = () => {
+    if (state !== 'upgrade') return
+    ride.upgrade(button.dataset.upgrade)
+    score.health = 3
+    start()
+  }
+}
 ui.pause.onclick = pause
 ui.sound.onclick = ui.mute.onclick = () => setSound(ui.sound.ariaPressed !== 'true')
 ui.volume.oninput = () => {
@@ -189,19 +205,25 @@ function shoot(x, y) {
   if (state !== 'playing') return
   gun.fire(x, y)
   environment?.fire(x)
-  const enemy = targets.shoot(x, y)
-  const award = score.shot(enemy, ride.time)
+  const hit = targets.shoot(x, y, clowns)
+  const enemy = hit?.enemy
+  const award = clowns.active.has(enemy)
+    ? clowns.hit(enemy, hit.mesh, ride, score, environment) : score.shot(enemy, ride.time)
   updateHud()
   if (!award) return
-  const position = enemy.position.clone().project(world.camera)
+  feedback(enemy.position, award, score.combo >= 5 ? 'CLOWN CHAOS!' : enemy.type === 'twin' ? 'DOUBLE TROUBLE!' : '')
+  environment?.rewardHit(score.combo, x)
+}
+
+function feedback(origin, award, message = '') {
+  const position = origin.clone().project(world.camera)
   const label = document.createElement('span')
-  label.textContent = '+' + award
+  label.textContent = [message, award ? '+' + award : ''].filter(Boolean).join(' ')
   label.classList.toggle('bonus', score.combo > 1)
-  label.style.left = (position.x + 1) * 50 + '%'
-  label.style.top = (1 - position.y) * 50 + '%'
+  label.style.left = Math.max(15, Math.min(85, (position.x + 1) * 50)) + '%'
+  label.style.top = Math.max(15, Math.min(85, (1 - position.y) * 50)) + '%'
   label.addEventListener('animationend', () => label.remove(), { once: true })
   ui.feedback.append(label)
-  environment?.rewardHit(score.combo, x)
 }
 
 function display(element, value) {
@@ -211,6 +233,10 @@ function display(element, value) {
 function updateHud() {
   display(ui.score, String(score.total))
   display(ui.distance, Math.floor(score.distance) + ' m')
+  display(ui.health, '♥'.repeat(score.health) + (ride.shields ? ' ◈' + ride.shields : ''))
+  display(ui.streak, '● ' + score.streak + '×')
+  if (ui.streak.hidden !== (score.streak < 2)) ui.streak.hidden = score.streak < 2
+  if (ui.speedLines.hidden === ride.boosting) ui.speedLines.hidden = !ride.boosting
   if (score.combo === lastCombo) return
   ui.combo.hidden = score.combo < 2
   if (score.combo >= 2) {
@@ -231,7 +257,10 @@ function showResults() {
   ui.accuracy.textContent = score.accuracy + '%'
   ui.highest.textContent = score.highest ? score.highest + '×' : '—'
   ui.hits.textContent = score.hits
-  for (const [type, count] of Object.entries(score.kills)) ui[type].textContent = count
+  for (const type of ['spider', 'mouse', 'cockroach']) ui[type].textContent = score.kills[type]
+  ui.clowns.textContent = score.hits - score.kills.spider - score.kills.mouse - score.kills.cockroach
+  ui.coins.textContent = score.coins
+  ui.nearMisses.textContent = score.nearMisses
 }
 
 function frame(now) {
@@ -242,15 +271,22 @@ function frame(now) {
     for (const key of keys) if (directions.has(key)) direction = directions.get(key)
     for (const value of pointers.values()) direction = value
     const brake = keys.has('KeyS') || keys.has('ArrowDown')
+    const sector = ride.sector
     ride.advance(dt, direction ?? 0, direction === 0, brake)
     score.update(ride.distance, ride.time)
+    obstacles.update(ride, score, dt)
+    clowns.update(ride, score, dt, environment)
     targets.update(ride, dt)
     updateHud()
     environment?.update(ride)
-    if (ride.finished) changeState('finished')
+    if (ride.finished) changeState('escaping')
+    else if (sector !== ride.sector) changeState('upgrade')
+  } else if (state === 'escaping') {
+    escapeTime += dt
+    if (escapeTime >= 1.6) changeState('finished')
   }
-  if (state !== 'paused') clock += dt
-  world.update(ride, clock, state === 'menu')
+  if (state !== 'paused' && state !== 'upgrade') clock += dt
+  world.update(ride, clock, state === 'menu', escapeTime)
   gun.update(dt, state === 'playing')
   renderer.render(world.scene, world.camera)
   requestAnimationFrame(frame)
@@ -258,9 +294,11 @@ function frame(now) {
 
 try {
   renderer = new WebGLRenderer({ canvas: document.querySelector('canvas'), antialias: true })
-  const [materials, models] = await Promise.all([loadMaterials(), loadModels()])
+  const [materials, models, puppets] = await Promise.all([loadMaterials(), loadModels(), loadPuppets()])
   world = new World(materials)
   targets = new Targets(world, models)
+  obstacles = new Obstacles(world, models, feedback)
+  clowns = new Clowns(world, puppets, feedback)
   gun = new Gun(world.camera, models.pistol)
   // Only the imported standard materials respond to these lights.
   const keyLight = new DirectionalLight(0xffdfb6, 2.2)

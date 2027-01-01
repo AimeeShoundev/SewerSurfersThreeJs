@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js'
 import { generator, radius, waterLevel, point, rotation } from './ride.mjs'
+import { sectors } from './sectors.mjs'
 
 const tau = Math.PI * 2
 const size = 24
@@ -26,7 +27,8 @@ const vertexShader = `
   void main() {
     vec3 p = position;
     #ifdef WATER
-      p.y += .045 * sin(uv.y * 3. + clock * 5. + sin(uv.x * 6.));
+      p.y += .045 * sin(uv.y * 3. + clock * 5. + sin(uv.x * 6.))
+        + .29 * sin(uv.y * .33 - clock * 4.) + .13 * sin(uv.y * .7 - clock * 6.);
     #endif
     world = (modelMatrix * vec4(p, 1.)).xyz;
     normalWS = mat3(modelMatrix) * normal;
@@ -239,7 +241,7 @@ function lighting(path) {
   const intensity = Math.min(1, path.stage / 300)
   const rings = !path.fork && (path.stage === 1 || (path.stage !== 2 && random() < .26 + intensity * .38))
   const blacklight = !path.fork && !rings && (path.stage === 2 || random() < .2)
-  const color = blacklight ? [.15, .02, .72] : palettes[Math.floor(random() * palettes.length)]
+  const color = blacklight ? [.15, .02, .72] : sectors[path.sector].light
   const spacing = rings && intensity > .65 ? 3 : rings && intensity > .32 ? 4 : 6
   return { color, rings, blacklight, spacing }
 }
@@ -575,13 +577,16 @@ export class World {
     this.materials = materials
     this.scene.background = new THREE.Color(0x030f13)
     this.tube = inflatable(materials)
+    this.bubble = new THREE.Mesh(new THREE.SphereGeometry(1.45, 24, 16),
+      new THREE.MeshBasicMaterial({ color: 0x76eaff, transparent: true, opacity: .14, side: THREE.BackSide, depthWrite: false }))
+    this.camera.add(this.bubble)
     this.droplets = spray()
     this.scene.add(this.droplets)
     this.camera.add(this.tube)
     this.scene.add(this.camera)
   }
 
-  update(ride, time, menu) {
+  update(ride, time, menu, escapeTime = 0) {
     const position = ride.position - (ride.finished ? 8 : 0)
     const frame = ride.path.sample(position)
     const ahead = position + 5
@@ -592,19 +597,28 @@ export class World {
     const previous = behind < 0 && ride.previous
       ? ride.previous.sample(ride.previous.route.length + behind) : ride.path.sample(behind)
     const bank = THREE.MathUtils.clamp((target.yaw - previous.yaw) * .2 - ride.velocity * .003, -.12, .12)
-    const bob = Math.sin(time * 3.6) * .04 + Math.sin(time * 5.1) * .018
-    this.camera.position.copy(point(frame, ride.offset, waterLevel + 1.42 + bob))
+    const bob = .29 * Math.sin(ride.distance * .33 - time * 4) + .13 * Math.sin(ride.distance * .7 - time * 6)
+    const shake = Math.max(0, ride.shakeUntil - ride.time)
+    const height = ride.small ? .61 : 1.42
+    this.camera.position.copy(point(frame, ride.offset + shake * .48 * Math.cos(time * 62), waterLevel + height + bob))
+    if (ride.finished) {
+      this.camera.position.copy(point(ride.path.frames.at(-1), ride.offset, waterLevel + 1.42, escapeTime * 14 - 8))
+      this.scene.background.set(0xa6ddff)
+    } else this.scene.background.set(0x030f13)
     const view = rotation(frame)
     view.x -= .16 + (target.pitch - frame.pitch) * .35
     view.y -= turn * .46 + ride.velocity * .004
-    view.z = bank
+    view.z = bank + shake * .23 * Math.sin(time * 55)
     const dt = time - (this.lastTime ?? time)
     this.lastTime = time
     const follow = ride.time === 0 || ride.finished ? 1 : 1 - Math.exp(-dt * 34)
     this.camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
-    this.tube.position.set(0, -1.02 - bob * .6, -.17)
+    this.tube.scale.setScalar(ride.small ? .47 : 1)
+    this.tube.position.set(0, ride.small ? -.49 : -1.02, -.17)
     this.tube.rotation.set(.157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
     this.tube.visible = !menu
+    this.bubble.visible = !menu && !ride.finished && ride.shields > 0
+    this.bubble.position.set(0, -.7, -.2)
     updateSpray(this.droplets, ride, time)
 
     const visible = new Set()
@@ -641,6 +655,6 @@ export class World {
       color.copy(ringPalette[index]).offsetHSL(phase % 1, 0, 0)
     }
     uniforms.flow.value = time * 5 + ride.distance * .48
-    uniforms.rush.value = ride.flowSpeed / 18
+    uniforms.rush.value = ride.flowSpeed / 18 * (ride.boosting ? 2 : 1)
   }
 }

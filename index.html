@@ -11,7 +11,7 @@
   <main>
     <section id="menu">
       <img id="title" src="assets/Title.png" alt="Sewer Surfer">
-      <p id="description">Reach the exit after 30 minutes. Every fork changes your route.</p>
+      <p id="description">Six sections. Thirty minutes. Find the exit.</p>
       <div id="controls">A / D steer · W centers · S brakes · Arrow keys also work</div>
       <div id="results" hidden>
         <strong id="record" hidden>NEW HIGH SCORE!</strong>
@@ -25,6 +25,9 @@
           <dt>Spiders</dt><dd id="spider"></dd>
           <dt>Mice</dt><dd id="mouse"></dd>
           <dt>Cockroaches</dt><dd id="cockroach"></dd>
+          <dt>Clowns</dt><dd id="clowns"></dd>
+          <dt>Coins</dt><dd id="coins"></dd>
+          <dt>Near misses</dt><dd id="nearMisses"></dd>
         </dl>
       </div>
       <button id="start" disabled>Loading…</button>
@@ -34,8 +37,15 @@
         <label>Field of view <input id="fov" type="range" min="68" max="100" value="84"><output id="angle">84°</output></label>
       </div>
     </section>
+    <section id="upgrades" hidden>
+      <h2 id="sectorName"></h2>
+      <button data-upgrade="board">Faster board <small>+8% speed</small></button>
+      <button data-upgrade="magnet">Bigger magnet <small>Wider pickup range</small></button>
+      <button data-upgrade="shield">Extra shield <small>Block one hit</small></button>
+    </section>
     <section id="hud" hidden>
-      <div class="stats"><strong id="score">0</strong><span id="combo" hidden></span><span id="distance">0 m</span></div>
+      <div id="speedLines" hidden></div>
+      <div class="stats"><strong id="score">0</strong><span id="combo" hidden></span><span id="streak" hidden></span><span id="health"></span><span id="distance">0 m</span></div>
       <div id="feedback" aria-hidden="true"></div>
       <button id="pause" aria-label="Pause">Ⅱ</button>
       <button id="mute" aria-label="Mute audio" aria-pressed="false" title="Mute audio">♪</button>

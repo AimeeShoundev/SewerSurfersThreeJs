@@ -96,15 +96,19 @@ export class Targets {
     this.active = visible
   }
 
-  shoot(x, y) {
+  shoot(x, y, clowns) {
     const { camera, sections } = this.world
     this.ray.setFromCamera({ x, y }, camera)
     let nearest = null
     let distance = Infinity
-    for (const enemy of this.active) {
-      const hit = this.ray.intersectObject(enemy.object)[0]
+    let mesh
+    for (const enemy of [...this.active, ...clowns.active]) {
+      if (!enemy.object.visible) continue
+      const hit = this.ray.intersectObject(enemy.object).find(item =>
+        item.object.isMesh && item.object.visible && item.object.parent.visible)
       if (!hit || hit.distance >= distance) continue
       nearest = enemy
+      mesh = hit.object
       distance = hit.distance
     }
     if (!nearest) return null
@@ -113,10 +117,11 @@ export class Targets {
     const blocked = this.ray.intersectObjects([...sections.values()]).length > 0
     this.ray.far = Infinity
     if (blocked) return null
+    if (clowns.active.has(nearest)) return { enemy: nearest, mesh }
     nearest.defeated = true
     nearest.model.defeat()
     this.falling.add(nearest.model)
     this.active.delete(nearest)
-    return nearest
+    return { enemy: nearest, mesh }
   }
 }

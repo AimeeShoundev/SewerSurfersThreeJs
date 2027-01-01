@@ -1,0 +1,252 @@
+import * as THREE from './vendor/three.module.min.js'
+import { generator, point, rotation, waterLevel } from './ride.mjs'
+import { sectors } from './sectors.mjs'
+
+const shapes = {
+  box: new THREE.BoxGeometry(),
+  sphere: new THREE.SphereGeometry(.5, 12, 8),
+  tube: new THREE.CylinderGeometry(.5, .5, 1, 16),
+  tooth: new THREE.ConeGeometry(.5, 1, 5)
+}
+const materials = new Map()
+
+function part(parent, shape, color, position, scale) {
+  if (!materials.has(color)) materials.set(color, new THREE.MeshStandardMaterial({ color, roughness: .65 }))
+  const mesh = new THREE.Mesh(shapes[shape], materials.get(color))
+  mesh.position.fromArray(position)
+  mesh.scale.fromArray(scale)
+  parent.add(mesh)
+  return mesh
+}
+
+function gator(root) {
+  const green = 0x418626
+  part(root, 'box', green, [0,.08,.63], [.94,.3,1.38])
+  const top = new THREE.Group()
+  top.position.set(0,.23,.02)
+  root.add(top)
+  root.userData.top = top
+  part(top, 'box', green, [0,.19,.64], [.96,.34,1.42])
+  part(root, 'sphere', 0x36571e, [0,.26,-.9], [1.48,.72,2.8])
+  part(root, 'sphere', green, [0,.18,-2.12], [.56,.34,2.25])
+  for (const side of [-1, 1]) {
+    part(top, 'sphere', 0xffb51c, [side*.35,.42,.18], [.25,.26,.25])
+    part(top, 'sphere', 0x121616, [side*.35,.45,.29], [.09,.22,.08])
+    part(root, 'sphere', green, [side*.7,.18,-.76], [.76,.18,.45])
+    for (let i = 0; i < 5; i++) {
+      part(top, 'tooth', 0xffefbc, [side*.42,-.025,.26+i*.24], [.13,.22,.13]).rotation.z = Math.PI
+      part(root, 'tooth', 0xffefbc, [side*.41,.29,.26+i*.24], [.12,.2,.12])
+    }
+  }
+}
+
+function fan(root) {
+  const rotor = new THREE.Group()
+  root.add(rotor)
+  root.userData.rotor = rotor
+  for (let i = 0; i < 3; i++) {
+    const arm = new THREE.Group()
+    arm.rotation.z = i * Math.PI * 2 / 3
+    rotor.add(arm)
+    part(arm, 'box', 0x889599, [0,1.84,0], [.62,3.2,.17])
+    part(arm, 'box', 0xffb022, [0,3.2,.1], [.64,.5,.15])
+    part(arm, 'box', 0x242328, [0,2.83,.1], [.64,.2,.15])
+  }
+  part(root, 'tube', 0xa74722, [0,0,0], [1,.6,1]).rotation.x = Math.PI / 2
+}
+
+function raft(root, models) {
+  for (let i = -2; i <= 2; i++) part(root, 'box', 0xab7046, [i*.36,0,0], [.34,.14,2.1])
+  const rat = models.mouse.clone()
+  rat.position.y = .22
+  rat.scale.setScalar(.95)
+  rat.rotation.y = Math.PI
+  root.userData.rat = rat
+  root.add(rat)
+  part(root, 'box', 0xff634a, [0,.33,-.65], [.65,.36,.3])
+}
+
+function grate(root) {
+  for (let i = -5; i <= 5; i++) {
+    part(root, 'box', 0x667b83, [i*.7,2.8,0], [.12,3.6,.18])
+  }
+  part(root, 'box', 0xffac39, [0,1,0], [7.4,.15,.22])
+  for (const side of [-1, 1]) part(root, 'box', 0x46555d, [side*3.6,.5,0], [.21,1.1,.21])
+}
+
+function pipe(root) {
+  part(root, 'tube', 0xa5472a, [0,.66,0], [1.2,1.1,1.2]).rotation.z = Math.PI/2
+  const jet = part(root, 'tube', 0x86efff, [-.6,.66,0], [.7,1,.7])
+  jet.rotation.z = Math.PI/2
+  root.userData.jet = jet
+}
+
+function pickup(root, type) {
+  if (type === 'coin') {
+    part(root, 'tube', 0xffb72c, [0,0,0], [.62,.12,.62]).rotation.x = Math.PI / 2
+    part(root, 'tube', 0xffee83, [0,0,.07], [.42,.03,.42]).rotation.x = Math.PI / 2
+  } else if (type === 'gold') {
+    part(root, 'tube', 0xffc72c, [0,0,0], [1,1,1]).rotation.x = Math.PI / 2
+    part(root, 'tube', 0x4b3210, [0,0,.51], [.38,.03,.38]).rotation.x = Math.PI / 2
+    part(root, 'box', 0xffed81, [.4,-.56,0], [.22,.85,1])
+  } else {
+    const colors = { magnet: 0xff4d48, shield: 0x64dfff, boost: 0xc1ff38, shrink: 0xcf79ff }
+    part(root, 'sphere', colors[type], [0,0,0], [1,1,1])
+    const marker = new THREE.Group()
+    root.add(marker)
+    marker.position.z = .51
+    if (type === 'magnet') {
+      for (const side of [-1,1]) part(marker,'box',0xffffff,[side*.18,.05,0],[.1,.38,.04])
+      part(marker,'box',0xffffff,[0,-.15,0],[.43,.1,.04])
+    } else if (type === 'shield') {
+      part(marker,'box',0xffffff,[0,0,0],[.5,.12,.04])
+      part(marker,'box',0xffffff,[0,0,0],[.12,.5,.04])
+    } else {
+      for (const side of [-1,1]) {
+        const arrow = part(marker,'box',0xffffff,[side*.11,0,0],[.32,.08,.05])
+        arrow.rotation.z = side * (type === 'boost' ? -.74 : .74)
+      }
+    }
+  }
+}
+
+function makeObject(type, models) {
+  const root = new THREE.Group()
+  const build = { gator, fan, raft, pipe, grate }[type]
+  if (build) build(root, models)
+  else pickup(root, type)
+  return root
+}
+
+const powers = ['magnet', 'shield', 'boost', 'shrink']
+
+export class Obstacles {
+  constructor(world, models, feedback) {
+    this.world = world
+    this.models = models
+    this.feedback = feedback
+    this.paths = new WeakMap()
+    this.pool = new Map()
+    this.active = new Set()
+  }
+
+  forPath(path) {
+    if (this.paths.has(path)) return this.paths.get(path)
+    const items = []
+    const random = generator(path.route.seed ^ 0x2aa91b)
+    const mix = sectors[path.sector].obstacles
+    const add = (type, d, x, height, hazard = false) => {
+      items.push({ type, d, x, height, hazard, phase: random() * Math.PI * 2, passed: false })
+    }
+    if (!path.fork && !path.terminal) {
+      for (let d = path.start ? 42 : 58; d < path.route.length - 12; d += 64 + random() * 38) {
+        const side = random() < .5 ? -1 : 1
+        const type = !path.start ? 'gator' : path.route.theme === 'rat' ? 'raft' : mix[Math.floor(random() * mix.length)]
+        const x = type === 'grate' || type === 'fan' ? 0 : side * (type === 'pipe' ? 4.28 : 1.65)
+        add(type, d, x, type === 'fan' ? 1.75 : .12, true)
+        const count = path.route.theme === 'treasure' ? 10 : 6
+        for (let i = 0; i < count; i++) {
+          const t = i / (count - 1)
+          add('coin', d - 16 + t * 21, side * (1.75 - .85 * Math.sin(Math.PI * t)), .52 + .72 * Math.sin(Math.PI * t))
+        }
+        if (type === 'grate') add('shrink', d - 24, 0, 1)
+        else if (random() < .57) add(powers[Math.floor(random() * 4)], d + 9, -side * 1.6, .84)
+        if (random() < .065 || path.route.theme === 'secret') add('gold', d - 30, -side * 2, .84)
+      }
+    }
+    this.paths.set(path, items)
+    return items
+  }
+
+  spawn(item) {
+    item.root = this.pool.get(item.type)?.pop() ?? makeObject(item.type, this.models)
+    this.world.scene.add(item.root)
+  }
+
+  release(item) {
+    item.root.removeFromParent()
+    if (!this.pool.has(item.type)) this.pool.set(item.type, [])
+    this.pool.get(item.type).push(item.root)
+    item.root = null
+  }
+
+  animate(item, path, ride, ahead) {
+    const { root, type, phase } = item
+    const time = ride.time + phase
+    const frame = path.sample(item.d)
+    const height = item.height + (item.hazard ? 0 : .14 * Math.sin(time * 3))
+    root.position.copy(point(frame, item.x, waterLevel + height))
+    root.rotation.copy(rotation(frame))
+    if (type === 'gator') {
+      const snap = THREE.MathUtils.smoothstep(ahead, 1, 10)
+      root.userData.top.rotation.x = -.86 * snap + .08 * Math.sin(time * 9)
+    } else if (type === 'fan') {
+      root.userData.rotor.rotation.z = time * 1.38
+    } else if (type === 'pipe') {
+      root.rotation.y += item.x > 0 ? 0 : Math.PI
+      const length = 3.8 * THREE.MathUtils.smoothstep(ahead, 0, 12)
+      root.userData.jet.scale.y = length
+      root.userData.jet.position.x = -.6 - length / 2
+    } else if (type === 'raft') {
+      root.userData.rat.rotation.z = .12 * Math.sin(time * 5)
+      root.rotateZ(.12 * Math.sin(time * 4))
+    } else if (!item.hazard) {
+      root.rotateY(time * 2.8)
+      if (ride.magnetRange > .65 && Math.abs(ride.offset - item.x) <= ride.magnetRange && ahead < 9) {
+        root.position.lerp(point(frame, ride.offset, waterLevel + .55), Math.max(0, 1 - ahead / 9))
+      }
+    }
+  }
+
+  cross(item, ride, score) {
+    item.passed = true
+    const delta = Math.abs(ride.offset - item.x)
+    if (!item.hazard) {
+      if (delta > ride.magnetRange) return
+      if (item.type === 'shield') ride.shields++
+      if (item.type === 'shrink') ride.shrinkUntil = ride.time + 6
+      if (item.type === 'magnet') ride.magnetUntil = ride.time + 9
+      if (item.type === 'boost') ride.boostUntil = ride.time + 3
+      const value = score.collect(item.type)
+      this.feedback(item.root.position, value, item.type === 'coin' ? '' : item.type.toUpperCase())
+      return
+    }
+    let gap = delta - (ride.small ? .63 : 1.08)
+    if (item.type === 'pipe') gap = delta - 3.3
+    if (item.type === 'grate') gap = ride.small ? .3 : -1
+    if (item.type === 'fan') {
+      const angle = Math.atan2(-1.45, ride.offset) - item.root.userData.rotor.rotation.z
+      const sector = Math.PI * 2 / 3
+      gap = Math.hypot(1.45, ride.offset) * Math.sin(Math.abs(angle - Math.round(angle / sector) * sector)) - (ride.small ? .35 : .67)
+    }
+    if (gap <= 0) {
+      const hit = score.crash(ride, -Math.sign(item.x || ride.offset))
+      if (hit) this.feedback(item.root.position, 0, 'HIT!')
+    } else if (gap < .55) {
+      score.nearMisses++
+      score.bonus += 75
+      this.feedback(item.root.position, 75, 'NEAR MISS!')
+    }
+  }
+
+  update(ride, score, dt) {
+    const visible = new Set()
+    if (!ride.finished) for (const path of [ride.path, ...ride.next]) {
+      for (const item of this.forPath(path)) {
+        if (item.passed) continue
+        if (item.type === 'raft' && item.root) item.d += dt * 9
+        const ahead = path.start + item.d - ride.distance
+        if (ahead > 65 || ahead < -15) continue
+        if (!item.root) this.spawn(item)
+        this.animate(item, path, ride, ahead)
+        if (ahead <= 0 && path === ride.path) {
+          this.cross(item, ride, score)
+          if (!this.active.has(item)) this.release(item)
+        }
+        else visible.add(item)
+      }
+    }
+    for (const item of this.active) if (!visible.has(item)) this.release(item)
+    this.active = visible
+  }
+}
