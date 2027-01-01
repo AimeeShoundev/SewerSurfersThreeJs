@@ -4,7 +4,6 @@ import { generator, radius, waterLevel, point, rotation } from './ride.mjs'
 const tau = Math.PI * 2
 const size = 24
 const uniforms = {
-  lamps: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) },
   flow: { value: 0 },
   rush: { value: 0 },
   clock: { value: 0 }
@@ -12,6 +11,8 @@ const uniforms = {
 
 const vertexShader = `
   varying vec3 world, normalWS;
+  attribute vec3 bakedLight;
+  varying vec3 illumination;
   varying vec2 coords;
   #if defined(WALL) || defined(WATER)
     attribute vec2 detailUV;
@@ -25,6 +26,7 @@ const vertexShader = `
     #endif
     world = (modelMatrix * vec4(p, 1.)).xyz;
     normalWS = mat3(modelMatrix) * normal;
+    illumination = bakedLight;
     coords = uv;
     #if defined(WALL) || defined(WATER)
       detail = detailUV;
@@ -35,7 +37,7 @@ const vertexShader = `
 const fragmentShader = `
   varying vec3 world, normalWS;
   varying vec2 coords;
-  uniform vec4 lamps[4];
+  varying vec3 illumination;
   uniform sampler2D map;
   uniform vec3 tint;
   uniform float clock, flow, glow, rush;
@@ -47,7 +49,7 @@ const fragmentShader = `
   #endif
   void main() {
     vec3 eye = cameraPosition - world;
-    float fog = 1. - exp(-dot(eye, eye) * .00105);
+    float fog = 1. - exp(-dot(eye, eye) * .00072);
     #ifdef WATER
       vec2 p = coords - vec2(0., flow);
       float roll = texture2D(map, p * vec2(.05,.022)).r;
@@ -58,23 +60,19 @@ const fragmentShader = `
       float foam = smoothstep(.68,.85,waves + .48 * exp(-detail.x * 1.6) + .075 * rush);
       float streaks = texture2D(map, vec2(p.x * .55, p.y * .025 - clock * .11)).r;
       foam += smoothstep(.69,.89,streaks) * (.25 + .38 * rush);
-      float light = .35;
-      for (int i=0; i<4; i++) {
-        vec3 delta = lamps[i].xyz - world;
-        light += lamps[i].w * 12. / (dot(delta,delta) + 5.);
-      }
-      vec3 color = mix(vec3(.014,.048,.038), vec3(.095,.21,.135), waves);
-      color += pow(ripples, 7.) * vec3(.44,.49,.37) * light;
-      color = mix(color, vec3(.62,.76,.65), min(1., foam) * .86);
+      vec3 color = mix(vec3(.002,.009,.013), vec3(.009,.052,.064), waves);
+      color += pow(ripples, 6.) * (illumination * 2.4 + vec3(.018,.065,.075));
+      color += min(1., foam) * (vec3(.024,.064,.078) + illumination * .58);
+      color += pow(streaks, 7.) * illumination * 1.7;
     #else
       vec3 n = normalize(normalWS);
-      vec3 light = vec3(.12,.17,.16) + .16 * abs(dot(n, normalize(vec3(.3,.8,.4))));
-      for (int i=0; i<4; i++) {
-        vec3 delta = lamps[i].xyz - world;
-        float amount = (.2 + .8 * abs(dot(n, normalize(delta)))) * lamps[i].w;
-        light += vec3(1.,.77,.48) * amount * 26. / (dot(delta,delta) + 3.);
-      }
-      vec3 color = tint * (light + glow);
+      vec3 color = tint * (illumination + glow);
+      #ifdef TUBE
+        float facing = abs(dot(n, normalize(eye)));
+        float shine = pow(max(0., reflect(-normalize(eye), n).y), 16.);
+        color *= .42 + .58 * facing;
+        color += vec3(.18,.21,.24) * shine + vec3(.05,.09,.11) * pow(1. - facing, 3.);
+      #endif
       #ifdef TEXTURED
         vec3 concrete = texture2D(map, coords).rgb;
         #ifdef WALL
@@ -83,13 +81,13 @@ const fragmentShader = `
           color *= mix(concrete, pigment, tag.a) * vec3(.76,.84,.81);
           vec3 reflected = reflect(-normalize(eye), n);
           float sheen = pow(max(0., reflected.y), 12.);
-          color += light * sheen * .065;
+          color += illumination * sheen * .14;
         #else
           color *= concrete;
         #endif
       #endif
     #endif
-    gl_FragColor = vec4(mix(color, vec3(.006,.023,.024), fog), 1.);
+    gl_FragColor = vec4(mix(color, vec3(.001,.006,.009), fog), 1.);
     #include <colorspace_fragment>
   }`
 
@@ -197,18 +195,80 @@ export async function loadMaterials() {
   })
   return {
     walls,
+    glow: lampGlow(),
     water: surface(0xffffff, 0, textures[3], true),
     rust: surface(0xa9532e), steel: surface(0x737d77), dark: surface(0x15201e),
-    lamp: surface(0xffdc99, 3), lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
+    lamp: surface(0xffce86, 4), lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
     sky: surface(0xb6faff, 2), sign: surface(0xffffff, 1, textures[4]),
-    tube: surface(0xff5313, .5), stripe: surface(0xffedbf, .5)
+    tube: surface(0xff5313, .24), stripe: surface(0xffedbf, .32)
   }
+}
+
+// Fixtures belong to a passage so adjacent sections bake against the same lights.
+const fixtures = new WeakMap()
+
+function passageLights(path) {
+  if (fixtures.has(path)) return fixtures.get(path)
+  const random = generator(path.route.seed ^ 0x5197)
+  const lights = []
+  for (let i = 12; i <= path.route.length; i += 12) {
+    if (i > 24 && random() < .12) continue
+    lights.push({ distance: i, position: point(path.frames[i], 0, 3.35) })
+  }
+  fixtures.set(path, lights)
+  return lights
+}
+
+// Store the static irradiance on the generated mesh. The wall UVs locate
+// the pipe and ring contact shadows even on curved stretches.
+function bakeLighting(geometry, material, lights) {
+  const { position, normal, uv } = geometry.attributes
+  const baked = new Float32Array(position.count * 3)
+  const wall = material.defines.WALL
+  for (let i = 0; i < position.count; i++) {
+    let energy = 0
+    for (const light of lights) {
+      const x = light.position.x - position.getX(i)
+      const y = light.position.y - position.getY(i)
+      const z = light.position.z - position.getZ(i)
+      const d2 = x * x + y * y + z * z
+      if (d2 > 144) continue
+      const cosine = Math.abs(x * normal.getX(i) + y * normal.getY(i) + z * normal.getZ(i))
+      const falloff = Math.max(0, 1 - d2 / 144)
+      energy += (1 + 4 * cosine / Math.sqrt(d2 + .01)) * falloff ** 3 / (1 + d2 * .23)
+    }
+    let shade = 1
+    if (wall) {
+      const height = -radius * Math.cos(uv.getX(i) * tau)
+      const pipe = Math.exp(-((height - 1.12) ** 2) * 5)
+      const ring = Math.cos(uv.getY(i) * tau * 4)
+      shade = (1 - .78 * pipe) * (1 - .48 * Math.max(0, ring) ** 8)
+    }
+    baked[i * 3] = (.012 + energy) * shade
+    baked[i * 3 + 1] = (.033 + energy * .55) * shade
+    baked[i * 3 + 2] = (.047 + energy * .24) * shade
+  }
+  geometry.setAttribute('bakedLight', new THREE.BufferAttribute(baked, 3))
+}
+
+function lampGlow() {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 128
+  const ctx = canvas.getContext('2d')
+  const gradient = ctx.createRadialGradient(64, 64, 0, 64, 64, 64)
+  gradient.addColorStop(0, '#ffba63aa')
+  gradient.addColorStop(.3, '#ff8b322e')
+  gradient.addColorStop(1, '#ff852000')
+  ctx.fillStyle = gradient
+  ctx.fillRect(0, 0, 128, 128)
+  return new THREE.SpriteMaterial({
+    map: new THREE.CanvasTexture(canvas), blending: THREE.AdditiveBlending, depthWrite: false
+  })
 }
 
 // Batch the pipework, rings and tunnel surfaces by material within each section.
 class Section extends THREE.Group {
   batches = new Map()
-  lamps = []
   portals = []
 
   grid(material, rows, columns, vertex, uv, detailUV) {
@@ -240,7 +300,7 @@ class Section extends THREE.Group {
     })
   }
 
-  build() {
+  build(lights = []) {
     for (const [material, batch] of this.batches) {
       const geometry = new THREE.BufferGeometry()
       geometry.setAttribute('position', new THREE.Float32BufferAttribute(batch.positions, 3))
@@ -248,6 +308,7 @@ class Section extends THREE.Group {
       if (batch.detail.length) geometry.setAttribute('detailUV', new THREE.Float32BufferAttribute(batch.detail, 2))
       geometry.setIndex(batch.indices)
       geometry.computeVertexNormals()
+      bakeLighting(geometry, material, lights)
       this.add(new THREE.Mesh(geometry, material))
     }
     this.batches.clear()
@@ -256,7 +317,7 @@ class Section extends THREE.Group {
 
   release() {
     this.removeFromParent()
-    this.traverse(mesh => mesh.geometry?.dispose())
+    this.traverse(mesh => { if (mesh.isMesh) mesh.geometry.dispose() })
   }
 }
 
@@ -295,9 +356,14 @@ function decorate(section, path, start, end, m) {
       })
     }
     if (i % 12 === 0) {
-      const broken = i > 24 && random() < .12
+      const broken = !passageLights(path).some(light => light.distance === i)
       section.grid(broken ? m.dark : m.lamp, 1, 1, (r, c) => point(frame, c * 1.35 - .675, 4.26, r * .32 - .16))
-      if (!broken) section.lamps.push({ position: point(frame, 0, 3.35), flicker: i > 24 && random() < .25 })
+      if (!broken) {
+        const glow = new THREE.Sprite(m.glow)
+        glow.position.copy(point(frame, 0, 4.1))
+        glow.scale.set(6, 4, 1)
+        section.add(glow)
+      }
     }
   }
 }
@@ -376,11 +442,14 @@ function tunnel(path, start, end, m) {
     (r, c) => [waterX(r, c), path.start + start + r], waterEdge)
   decorate(section, path, start, end, m)
   if (end === path.route.length && path.route.exits.length !== 1) portal(section, path, m, wall)
-  return section.build()
+  const lights = passageLights(path).filter(light => light.distance >= start - 12 && light.distance <= end + 12)
+  return section.build(lights)
 }
 
 function inflatable(m) {
   const tube = new Section()
+  m.tube.defines.TUBE = 1
+  m.stripe.defines.TUBE = 1
   for (let i = 0; i < 96; i++) {
     const stripe = (i + 1) % 12
     const material = stripe === 1 ? m.stripe : stripe === 0 || stripe === 2 ? m.dark : m.tube
@@ -390,7 +459,19 @@ function inflatable(m) {
       return new THREE.Vector3(width * Math.sin(angle), .25 * Math.sin(cross), -width * Math.cos(angle))
     })
   }
-  return tube.build()
+  tube.build()
+  // The colored bands use separate vertices. Derive a continuous normal
+  // from the tube's centerline so reflections cross the seams smoothly.
+  for (const mesh of tube.children) {
+    const { position, normal } = mesh.geometry.attributes
+    for (let i = 0; i < position.count; i++) {
+      const x = position.getX(i), z = position.getZ(i)
+      const radial = 1 - .86 / Math.hypot(x, z)
+      normal.setXYZ(i, x * radial, position.getY(i), z * radial)
+    }
+    mesh.geometry.normalizeNormals()
+  }
+  return tube
 }
 
 function spray() {
@@ -416,7 +497,7 @@ function updateSpray(droplets, ride, time) {
     const phase = i * .763 % 1
     const t = (time * (drip ? .85 : 2.6) + phase) % 1
     const x = drip ? phase * 1.2 : radius * (frame.width - 1) + 3.72 - t * phase * .94
-    const height = drip ? 6.9 * (1 - t * t) : t * (1 - t) * (1.2 + ride.speed * .09)
+    const height = drip ? 6.9 * (1 - t * t) : t * (1 - t) * (1.2 + ride.flowSpeed * .09)
     const position = point(frame, i % 2 ? -x : x, waterLevel + height)
     positions.setXYZ(count++, position.x, position.y, position.z)
   }
@@ -431,7 +512,7 @@ export class World {
 
   constructor(materials) {
     this.materials = materials
-    this.scene.background = new THREE.Color(0x122a2b)
+    this.scene.background = new THREE.Color(0x030f13)
     this.tube = inflatable(materials)
     this.droplets = spray()
     this.scene.add(this.droplets)
@@ -452,17 +533,20 @@ export class World {
     const bank = THREE.MathUtils.clamp((target.yaw - previous.yaw) * .2 - ride.velocity * .003, -.12, .12)
     const bob = Math.sin(time * 3.6) * .04 + Math.sin(time * 5.1) * .018
     this.camera.position.copy(point(frame, ride.offset, waterLevel + 1.42 + bob))
-    this.camera.rotation.copy(rotation(frame))
-    this.camera.rotation.x -= .16 + (target.pitch - frame.pitch) * .35
-    this.camera.rotation.y -= turn * .46 + ride.velocity * .004
-    this.camera.rotation.z = bank
+    const view = rotation(frame)
+    view.x -= .16 + (target.pitch - frame.pitch) * .35
+    view.y -= turn * .46 + ride.velocity * .004
+    view.z = bank
+    const dt = time - (this.lastTime ?? time)
+    this.lastTime = time
+    const follow = ride.time === 0 || ride.finished ? 1 : 1 - Math.exp(-dt * 34)
+    this.camera.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
     this.tube.position.set(0, -1.02 - bob * .6, -.17)
     this.tube.rotation.set(.157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
     this.tube.visible = !menu
     updateSpray(this.droplets, ride, time)
 
     const visible = new Set()
-    const lamps = []
     for (const path of [ride.previous, ride.path, ...ride.next]) {
       if (!path) continue
       const offset = path.start - ride.path.start - position
@@ -478,9 +562,9 @@ export class World {
         }
         const section = this.sections.get(key)
         section.portals.forEach((ring, lane) => {
-          ring.material = path === ride.path && lane === ride.lane ? this.materials.lime : this.materials.rim
+          const selected = path === ride.path ? ride.lane : ride.choice
+          ring.material = lane === selected ? this.materials.lime : this.materials.rim
         })
-        lamps.push(...section.lamps)
       }
     }
     for (const [key, section] of this.sections) {
@@ -488,15 +572,8 @@ export class World {
       section.release()
       this.sections.delete(key)
     }
-    const distance = lamp => lamp.position.distanceToSquared(this.camera.position)
-    lamps.sort((a, b) => distance(a) - distance(b))
-    uniforms.lamps.value.forEach((light, i) => {
-      const lamp = lamps[i]
-      if (!lamp) light.set(0, 0, 0, 0)
-      else light.copy(lamp.position).w = lamp.flicker && Math.sin(time * 27) > .74 ? .15 : 1
-    })
     uniforms.clock.value = time
     uniforms.flow.value = time * 5 + ride.distance * .48
-    uniforms.rush.value = ride.speed / 18
+    uniforms.rush.value = ride.flowSpeed / 18
   }
 }

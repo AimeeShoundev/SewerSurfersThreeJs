@@ -2,6 +2,7 @@ import { Vector3, Euler, MathUtils } from './vendor/three.module.min.js'
 
 export const radius = 4.6
 export const waterLevel = -2.6
+export const speedMultiplier = 10
 const { clamp, lerp, smoothstep } = MathUtils
 
 export function generator(seed) {
@@ -101,43 +102,57 @@ export class Ride {
     this.path = new Passage(network(seed), { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
     this.next = this.path.successors()
     this.position = this.offset = this.velocity = this.time = this.junctions = 0
-    this.speed = 15
+    this.flowSpeed = 15
     this.choice = -1
     this.committed = -1
     this.finished = false
   }
 
   get distance() { return this.path.start + this.position }
+  get speed() { return this.flowSpeed * speedMultiplier }
 
   get lane() {
+    if (!this.path.fork) return 0
     if (this.committed >= 0) return this.committed
     if (this.choice >= 0) return this.choice
     return clamp(Math.floor(this.offset / (2 * radius) + this.next.length / 2), 0, this.next.length - 1)
   }
 
   choose(direction) {
-    if (!this.path.fork || this.committed >= 0) return
+    if (this.committed >= 0) return
+    // Allow a tap on the approach, before the fork fills the view.
+    if (!this.path.fork && this.path.route.length - this.position > 80) return
+    const count = this.path.fork ? this.next.length : this.next[0]?.route.exits.length
+    if (!count) return
     if (direction < 0) this.choice = 0
-    else if (direction > 0) this.choice = this.next.length - 1
-    else if (this.next.length === 3) this.choice = 1
+    else if (direction > 0) this.choice = count - 1
+    else if (count === 3) this.choice = 1
     else this.choice = this.offset < 0 ? 0 : 1
   }
 
   advance(dt, steer, center = false, brake = false) {
-    if (this.finished) return
+    // Limit distance per step so even a slow frame crosses every junction.
+    const steps = Math.ceil(dt * speedMultiplier / .025)
+    for (let i = 0; i < steps && !this.finished; i++) {
+      this.step(dt / steps, steer, center, brake)
+    }
+  }
+
+  step(dt, steer, center, brake) {
     const frame = this.path.sample(this.position)
     const fork = this.path.fork
     const limit = radius * frame.width - 1.55
     if (steer || center) this.choose(center ? 0 : steer)
-    const target = radius * (2 * this.lane + 1 - this.next.length)
+    const target = fork ? radius * (2 * this.lane + 1 - this.next.length) : 0
     const lateral = fork ? clamp((target - this.offset) * 4, -15, 15)
       : center ? -this.offset * 5 : steer * 8
-    this.velocity = lerp(this.velocity, lateral, 1 - Math.exp(-dt * 6))
-    this.offset = clamp(this.offset + this.velocity * dt, -limit, limit)
+    const lateralTime = dt * (fork ? speedMultiplier : 2)
+    this.velocity = lerp(this.velocity, lateral, 1 - Math.exp(-lateralTime * 6))
+    this.offset = clamp(this.offset + this.velocity * lateralTime, -limit, limit)
     const current = 15 + 1.8 * Math.sin(this.distance * .09) + 36 * Math.sin(frame.pitch)
     const desired = (fork ? 13.5 : current) * (brake ? .8 : 1)
-    const response = brake ? 3 : desired > this.speed ? 1.5 : .95
-    this.speed = lerp(this.speed, desired, 1 - Math.exp(-dt * response))
+    const response = brake ? 3 : desired > this.flowSpeed ? 1.5 : .95
+    this.flowSpeed = lerp(this.flowSpeed, desired, 1 - Math.exp(-dt * speedMultiplier * response))
     const remaining = this.path.route.length - this.position
     const step = this.next.length ? this.speed * dt : Math.min(remaining, this.speed * dt)
     this.time += step / this.speed
@@ -162,7 +177,7 @@ export class Ride {
     this.next = this.path.successors()
     if (fork) this.offset = 0
     this.committed = -1
-    this.choice = -1
+    if (fork) this.choice = -1
     if (this.path.fork) this.junctions++
   }
 }

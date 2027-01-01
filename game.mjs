@@ -36,7 +36,7 @@ function prepareSound() {
 
 function updateSound() {
   if (!audio || ui.sound.ariaPressed !== 'true') return
-  current.playbackRate.value = .85 + ride.speed * .021
+  current.playbackRate.value = .85 + ride.flowSpeed * .021
   const now = audio.currentTime
   if (ride.time >= nextDrip) {
     const drip = audio.createOscillator()
@@ -173,8 +173,7 @@ function frame(now) {
     for (const key of keys) if (directions.has(key)) direction = directions.get(key)
     for (const value of pointers.values()) direction = value
     const brake = keys.has('KeyS') || keys.has('ArrowDown')
-    const steps = Math.ceil(dt / .025)
-    for (let i = 0; i < steps; i++) ride.advance(dt / steps, direction ?? 0, direction === 0, brake)
+    ride.advance(dt, direction ?? 0, direction === 0, brake)
     updateHud()
     updateSound()
     if (ride.finished) changeState('finished')
