@@ -14,7 +14,7 @@ createServer(async (request, response) => {
   const path = request.url.split('?')[0]
   const file = path === '/' ? '/index.html' : path
   const type = types[extname(file)]
-  if (!type || !/^\/(?:assets\/|vendor\/)?[\w.-]+$/.test(file)) {
+  if (!type || !/^\/(?:assets\/|vendor\/|music\/)?[\w.-]+$/.test(file)) {
     response.writeHead(404).end()
     return
   }

@@ -1,0 +1,101 @@
+import { generator } from '../ride.mjs'
+
+function buffer(context, seconds, sample) {
+  const rate = context.sampleRate
+  const audio = context.createBuffer(1, Math.round(rate * seconds), rate)
+  const channel = audio.getChannelData(0)
+  for (let i = 0; i < channel.length; i++) channel[i] = sample(i / rate)
+  return audio
+}
+
+export class AudioEnvironment {
+  constructor(context, output) {
+    this.context = context
+    this.bus = context.createGain()
+    this.bus.connect(output)
+    const random = generator(123)
+    const noise = () => random() * 2 - 1
+    let filter = 0
+    this.water = buffer(context, 4, t => {
+      filter += (noise() - filter) * .24
+      return filter * (.65 + .12 * Math.sin(t * Math.PI * 2))
+    })
+    this.rumble = buffer(context, 4, t => {
+      const pulse = Math.sin(t * Math.PI * 2 * 42) + .6 * Math.sin(t * Math.PI * 2 * 47.5)
+      return pulse * (.7 + .3 * Math.sin(t * Math.PI * .5))
+    })
+    this.splash = buffer(context, .43, t => noise() * Math.sin(Math.PI * t / .43) * Math.exp(-t * 5))
+    this.drip = buffer(context, .21, t => Math.sin(2 * Math.PI * (830 * t + 2100 * t * t)) * Math.exp(-t * 33))
+    this.pipe = buffer(context, .65, t => {
+      const metal = Math.sin(1560 * t) + .6 * Math.sin(2671 * t) + .28 * Math.sin(4153 * t)
+      return metal * Math.exp(-t * 9) * Math.min(1, 500 * t)
+    })
+    const reverb = context.createConvolver()
+    reverb.buffer = buffer(context, 1.3, t => noise() * Math.exp(-t * 4.5))
+    const wet = context.createGain()
+    wet.gain.value = .12
+    reverb.connect(wet).connect(this.bus)
+    this.reverb = reverb
+  }
+
+  loop(buffer, level) {
+    const source = this.context.createBufferSource()
+    source.buffer = buffer
+    source.loop = true
+    const gain = this.context.createGain()
+    gain.gain.setValueAtTime(level, this.context.currentTime)
+    source.connect(gain).connect(this.bus)
+    source.start(this.context.currentTime)
+    return { source, gain }
+  }
+
+  start(ride) {
+    this.bus.gain.setTargetAtTime(1, this.context.currentTime, .02)
+    this.current = this.loop(this.water, .24)
+    this.low = this.loop(this.rumble, .023)
+    this.nextDrip = .35
+    this.nextSplash = 0
+    this.nextPipe = 1.15
+    this.random = generator(ride.seed)
+  }
+
+  effect(buffer, volume, pan) {
+    const source = this.context.createBufferSource()
+    source.buffer = buffer
+    const stereo = this.context.createStereoPanner()
+    stereo.pan.value = pan
+    const gain = this.context.createGain()
+    gain.gain.value = volume
+    source.connect(stereo).connect(gain)
+    gain.connect(this.bus)
+    gain.connect(this.reverb)
+    source.start(this.context.currentTime)
+  }
+
+  update(ride) {
+    const now = this.context.currentTime
+    const speed = ride.flowSpeed / 18
+    this.current.source.playbackRate.setTargetAtTime(.85 + .36 * speed, now, .06)
+    this.current.gain.gain.setTargetAtTime(.12 + .12 * speed, now, .06)
+    this.low.gain.gain.setTargetAtTime(ride.path.fork ? .04 : .018, now, .12)
+    if (ride.time >= this.nextDrip) {
+      this.effect(this.drip, .07, this.random() * 1.6 - .8)
+      this.nextDrip = ride.time + 1.3 + this.random() * 2.2
+    }
+    if (ride.time >= this.nextSplash) {
+      this.effect(this.splash, .28, Math.max(-.85, Math.min(.85, ride.offset / 5)))
+      this.nextSplash = ride.time + (ride.path.fork ? .3 : .65) + this.random() * .6
+    }
+    if (ride.time >= this.nextPipe) {
+      this.effect(this.pipe, .048, this.random() < .5 ? -.85 : .85)
+      this.nextPipe = ride.time + 1.6 + this.random() * 2.1
+    }
+  }
+
+  stop() {
+    const now = this.context.currentTime
+    this.bus.gain.setTargetAtTime(0, now, .04)
+    this.current.source.stop(now + .25)
+    this.low.source.stop(now + .25)
+  }
+}

@@ -14,20 +14,23 @@ button { border: 0; border-radius: 8px; background: #071a18eb; color: inherit; f
 button:hover { filter: brightness(1.18) }
 button:active { transform: translateY(2px) }
 #start { margin: 4vh 0 3vh; width: min(310px, 100%); background: var(--lime); color: var(--ink); font-size: 22px; font-weight: 900; padding: 17px; box-shadow: 0 5px #779921 }
-.settings { font-size: 14px; gap: 18px; flex-wrap: wrap }
+.settings { font-size: 14px; gap: 18px; flex-wrap: wrap; max-width: 48vw }
 #sound { border: 1px solid #ffffff61; min-width: 106px; padding: 10px }
 input { accent-color: var(--lime); width: clamp(75px, 9vw, 130px); cursor: pointer }
 output { min-width: 35px; color: var(--lime) }
-.stats, #pause { position: absolute; top: max(20px, env(safe-area-inset-top)) }
+.stats, #pause, #mute { position: absolute; top: max(20px, env(safe-area-inset-top)) }
 .stats { left: 3vw; background: #061817de; padding: 13px 18px; gap: 16px; border-radius: 9px; font-variant-numeric: tabular-nums }
 .stats span + span { border-left: 1px solid #ffffff40; padding-left: 16px }
 #time { color: var(--lime) }
 #pause { right: 3vw; pointer-events: auto }
+#mute { right: calc(3vw + 60px); pointer-events: auto; width: 44px; padding: 12px 0 }
+#mute[aria-pressed="true"] { color: #9ba9a5 }
+#volume { width: 76px }
 @media (max-aspect-ratio: 1/1) {
   #menu { align-items: center; text-align: center; background: linear-gradient(#03141240, #031412b3 48%, #031412e8) }
   #title { width: min(90vw, 55vh); margin: 0 }
   #controls { max-width: 90vw }
-  .settings { justify-content: center; gap: 12px }
+  .settings { justify-content: center; gap: 12px; max-width: 90vw }
 }
 @media (max-height: 520px) {
   #title { width: min(42vw, 52vh) }
@@ -38,4 +41,8 @@ output { min-width: 35px; color: var(--lime) }
   .stats { gap: 8px; padding: 12px; font-size: 14px }
   .stats span + span { padding-left: 8px }
   #pause { padding: 10px 14px }
+  #mute { right: calc(3vw + 46px); padding: 10px 0; width: 36px }
+}
+@media (max-width: 345px) {
+  .stats { padding: 10px 6px; font-size: 12px }
 }

@@ -16,12 +16,14 @@
       <button id="start" disabled>Loading…</button>
       <div class="settings">
         <button id="sound" aria-pressed="true">Sound on</button>
+        <label>Music <input id="volume" type="range" min="0" max="100" value="85"></label>
         <label>Field of view <input id="fov" type="range" min="68" max="100" value="84"><output id="angle">84°</output></label>
       </div>
     </section>
     <section id="hud" hidden>
       <div class="stats"><span id="time">0:00</span><span id="distance">0 m</span><span id="forks">Forks 0</span></div>
       <button id="pause" aria-label="Pause">Ⅱ</button>
+      <button id="mute" aria-label="Mute audio" aria-pressed="false" title="Mute audio">♪</button>
     </section>
   </main>
   <script type="module" src="game.mjs"></script>

@@ -1,4 +1,7 @@
 import { WebGLRenderer } from './vendor/three.module.min.js'
+import { createLibrary } from './music/library.mjs'
+import { MusicManager } from './music/manager.mjs'
+import { AudioEnvironment } from './music/environment.mjs'
 import { Ride } from './ride.mjs'
 import { World, loadMaterials } from './world.mjs'
 
@@ -7,7 +10,7 @@ const instructions = ui.description.textContent
 if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
 const keys = new Set()
 const pointers = new Map()
-let world, renderer, audio, current, nextSplash, nextDrip
+let world, renderer, audio, master, soundtrack, environment, music, bank
 let ride = new Ride(Date.now() >>> 0)
 let state = 'menu'
 let lastFrame = performance.now()
@@ -17,50 +20,38 @@ function clockText(seconds) {
   return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds) % 60).padStart(2, '0')
 }
 
-function prepareSound() {
-  if (audio || !window.AudioContext) return
-  audio = new AudioContext()
-  const buffer = audio.createBuffer(1, audio.sampleRate * 4, audio.sampleRate)
-  const samples = buffer.getChannelData(0)
-  let filtered = 0
-  for (let i = 0; i < samples.length; i++) {
-    filtered += (Math.random() * 2 - 1 - filtered) * .32
-    samples[i] = filtered * .65 + .03 * Math.sin(i * 302 / audio.sampleRate)
-  }
-  current = audio.createBufferSource()
-  current.buffer = buffer
-  current.loop = true
-  current.connect(audio.destination)
-  current.start()
+function setSound(enabled) {
+  ui.sound.ariaPressed = String(enabled)
+  ui.sound.textContent = enabled ? 'Sound on' : 'Sound off'
+  ui.mute.ariaPressed = String(!enabled)
+  ui.mute.textContent = enabled ? '♪' : '♪̸'
+  ui.mute.title = enabled ? 'Mute audio' : 'Unmute audio'
+  ui.mute.setAttribute('aria-label', ui.mute.title)
+  master?.gain.setTargetAtTime(enabled ? .82 : 0, audio.currentTime, .012)
 }
 
-function updateSound() {
-  if (!audio || ui.sound.ariaPressed !== 'true') return
-  current.playbackRate.value = .85 + ride.flowSpeed * .021
-  const now = audio.currentTime
-  if (ride.time >= nextDrip) {
-    const drip = audio.createOscillator()
-    const gain = audio.createGain()
-    drip.frequency.setValueAtTime(800, now)
-    drip.frequency.linearRampToValueAtTime(1500, now + .13)
-    gain.gain.setValueAtTime(.08, now)
-    gain.gain.exponentialRampToValueAtTime(.001, now + .18)
-    drip.connect(gain).connect(audio.destination)
-    drip.start()
-    drip.stop(now + .2)
-    nextDrip = ride.time + 1.3 + Math.random() * 2.2
+function startAudio() {
+  if (!window.AudioContext || !bank) return
+  if (!audio) {
+    audio = new AudioContext()
+    master = audio.createGain()
+    master.gain.value = ui.sound.ariaPressed === 'true' ? .82 : 0
+    const limiter = audio.createDynamicsCompressor()
+    limiter.threshold.value = -10
+    limiter.ratio.value = 6
+    limiter.attack.value = .003
+    master.connect(limiter).connect(audio.destination)
+    soundtrack = audio.createGain()
+    soundtrack.gain.value = Number(ui.volume.value) / 100
+    soundtrack.connect(master)
+    environment = new AudioEnvironment(audio, master)
   }
-  if (ride.time >= nextSplash) {
-    const splash = audio.createBufferSource()
-    const gain = audio.createGain()
-    splash.buffer = current.buffer
-    gain.gain.setValueAtTime(0, now)
-    gain.gain.linearRampToValueAtTime(.54, now + .08)
-    gain.gain.linearRampToValueAtTime(0, now + .45)
-    splash.connect(gain).connect(audio.destination)
-    splash.start(now, Math.random() * 3, .45)
-    nextSplash = ride.time + (ride.path.fork ? .3 : .65) + Math.random() * .6
-  }
+  audio.resume()
+  if (state === 'paused') return
+  music?.stop()
+  music = new MusicManager(audio, bank, soundtrack)
+  music.start(ride)
+  environment.start(ride)
 }
 
 function resize() {
@@ -90,10 +81,11 @@ function changeState(next) {
     ? clockText(ride.time) + ' · ' + Math.round(ride.distance) + ' m · ' + ride.junctions + ' forks · Seed ' + ride.seed
     : instructions
   ui.start.textContent = (state === 'finished' ? 'New run' : state === 'paused' ? 'Resume' : 'Start run') + '   →'
-  if (playing && ui.sound.ariaPressed === 'true') {
-    prepareSound()
-    audio?.resume()
-  } else audio?.suspend()
+  if (state === 'paused') audio?.suspend()
+  if (state === 'finished') {
+    environment?.stop()
+    music?.finish()
+  }
   lastFrame = performance.now()
   resize()
 }
@@ -101,7 +93,7 @@ function changeState(next) {
 function start() {
   if (!world || state === 'playing') return
   if (ride.finished) ride = new Ride((ride.seed + 1) >>> 0)
-  if (state !== 'paused') nextSplash = nextDrip = 0
+  startAudio()
   changeState('playing')
 }
 
@@ -111,10 +103,9 @@ function pause() {
 
 ui.start.onclick = start
 ui.pause.onclick = pause
-ui.sound.onclick = () => {
-  const enabled = ui.sound.ariaPressed !== 'true'
-  ui.sound.ariaPressed = String(enabled)
-  ui.sound.textContent = enabled ? 'Sound on' : 'Sound off'
+ui.sound.onclick = ui.mute.onclick = () => setSound(ui.sound.ariaPressed !== 'true')
+ui.volume.oninput = () => {
+  if (soundtrack) soundtrack.gain.setTargetAtTime(Number(ui.volume.value) / 100, audio.currentTime, .02)
 }
 ui.fov.oninput = () => {
   ui.angle.textContent = ui.fov.value + '°'
@@ -175,7 +166,7 @@ function frame(now) {
     const brake = keys.has('KeyS') || keys.has('ArrowDown')
     ride.advance(dt, direction ?? 0, direction === 0, brake)
     updateHud()
-    updateSound()
+    environment?.update(ride)
     if (ride.finished) changeState('finished')
   }
   if (state !== 'paused') clock += dt
@@ -187,6 +178,7 @@ function frame(now) {
 try {
   renderer = new WebGLRenderer({ canvas: document.querySelector('canvas'), antialias: true })
   world = new World(await loadMaterials())
+  if (window.AudioContext) bank = createLibrary()
   window.addEventListener('resize', resize)
   changeState('menu')
   ui.start.disabled = false

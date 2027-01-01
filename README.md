@@ -8,4 +8,6 @@ Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or
 
 On touchscreens, hold the left, middle, or right part of the view to steer.
 
-Press Escape or P to pause or resume. Use the menu to toggle sound and adjust the field of view. Each new run advances the route seed.
+Press Escape or P to pause or resume. Use the menu to adjust music volume and field of view. The music-note button mutes all audio during a ride.
+
+Each fork previews its tunnels in stereo. The chosen instrument joins the mix and keeps playing through the rest of the run. The full arrangement fades out after two more bars at the exit. A new run advances the seed and clears the mix.

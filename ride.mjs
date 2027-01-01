@@ -96,8 +96,9 @@ class Passage {
   }
 }
 
-export class Ride {
+export class Ride extends EventTarget {
   constructor(seed) {
+    super()
     this.seed = seed
     this.path = new Passage(network(seed), { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
     this.next = this.path.successors()
@@ -106,6 +107,7 @@ export class Ride {
     this.choice = -1
     this.committed = -1
     this.finished = false
+    this.approaching = false
   }
 
   get distance() { return this.path.start + this.position }
@@ -158,9 +160,14 @@ export class Ride {
     this.time += step / this.speed
     this.position += step
 
+    if (!fork && !this.approaching && this.next[0]?.fork && this.path.route.length - this.position <= 80) {
+      this.approaching = true
+      this.dispatchEvent(new Event('approach'))
+    }
     if (fork && this.position >= 34 && this.committed < 0) {
       this.committed = this.lane
       this.entry = this.offset
+      this.dispatchEvent(new Event('commit'))
     }
     if (this.committed >= 0) {
       this.offset = lerp(this.entry, target, smoothstep(this.position, 34, 46))
@@ -177,7 +184,11 @@ export class Ride {
     this.next = this.path.successors()
     if (fork) this.offset = 0
     this.committed = -1
-    if (fork) this.choice = -1
+    if (fork) {
+      this.choice = -1
+      this.approaching = false
+      this.dispatchEvent(new Event('enter'))
+    }
     if (this.path.fork) this.junctions++
   }
 }
