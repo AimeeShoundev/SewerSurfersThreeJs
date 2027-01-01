@@ -7,6 +7,7 @@ const types = {
   '.css': 'text/css',
   '.js': 'text/javascript',
   '.mjs': 'text/javascript',
+  '.glb': 'model/gltf-binary',
   '.png': 'image/png'
 }
 

@@ -26,6 +26,10 @@ export class AudioEnvironment {
     })
     this.splash = buffer(context, .43, t => noise() * Math.sin(Math.PI * t / .43) * Math.exp(-t * 5))
     this.drip = buffer(context, .21, t => Math.sin(2 * Math.PI * (830 * t + 2100 * t * t)) * Math.exp(-t * 33))
+    this.shot = buffer(context, .16, t => {
+      const punch = Math.sin(2 * Math.PI * (75 * t + 2 * (1 - Math.exp(-t * 60))))
+      return (punch * .6 + noise() * Math.exp(-t * 50)) * Math.exp(-t * 22)
+    })
     this.reward = buffer(context, .24, t => {
       const tone = Math.sin(2 * Math.PI * 660 * t) + .54 * Math.sin(2 * Math.PI * 990 * t)
       return tone * Math.min(1, t * 500) * Math.exp(-t * 19)
@@ -79,6 +83,10 @@ export class AudioEnvironment {
 
   rewardHit(combo, pan) {
     this.effect(this.reward, .24, pan, 2 ** ((combo - 1) / 12))
+  }
+
+  fire(pan) {
+    this.effect(this.shot, .35, pan * .5)
   }
 
   update(ride) {

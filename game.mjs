@@ -1,4 +1,4 @@
-import { WebGLRenderer } from './vendor/three.module.min.js'
+import { DirectionalLight, HemisphereLight, WebGLRenderer } from './vendor/three.module.min.js'
 import { createLibrary } from './music/library.mjs'
 import { MusicManager } from './music/manager.mjs'
 import { AudioEnvironment } from './music/environment.mjs'
@@ -6,12 +6,13 @@ import { Ride } from './ride.mjs'
 import { World, loadMaterials } from './world.mjs'
 import { RunScore } from './score.mjs'
 import { Targets } from './targets.mjs'
+import { Gun, loadModels } from './models.mjs'
 
 const ui = Object.fromEntries(Array.from(document.querySelectorAll('[id]'), el => [el.id, el]))
 if (matchMedia('(pointer: coarse)').matches) ui.controls.textContent = 'Hold either side to steer. Hold the middle to center.'
 const keys = new Set()
 const pointers = new Map()
-let world, targets, renderer, audio, master, soundtrack, environment, music, bank
+let world, targets, gun, renderer, audio, master, soundtrack, environment, music, bank
 let score = new RunScore()
 let lastCombo = 0
 const taps = new Map()
@@ -165,6 +166,11 @@ function steer(event) {
   if (event.pointerType !== 'mouse') taps.set(event.pointerId, event.timeStamp)
 }
 document.querySelector('canvas').onpointerdown = steer
+document.querySelector('canvas').onpointermove = event => {
+  if (state === 'playing' && event.pointerType === 'mouse') {
+    gun.aim.set(2 * event.clientX / innerWidth - 1, 1 - 2 * event.clientY / innerHeight)
+  }
+}
 window.addEventListener('pointerup', event => {
   if (event.timeStamp - taps.get(event.pointerId) < 180) fireAt(event)
 })
@@ -181,11 +187,13 @@ function fireAt(event) {
 
 function shoot(x, y) {
   if (state !== 'playing') return
+  gun.fire(x, y)
+  environment?.fire(x)
   const enemy = targets.shoot(x, y)
   const award = score.shot(enemy, ride.time)
   updateHud()
   if (!award) return
-  const position = enemy.sprite.position.clone().project(world.camera)
+  const position = enemy.position.clone().project(world.camera)
   const label = document.createElement('span')
   label.textContent = '+' + award
   label.classList.toggle('bonus', score.combo > 1)
@@ -236,21 +244,28 @@ function frame(now) {
     const brake = keys.has('KeyS') || keys.has('ArrowDown')
     ride.advance(dt, direction ?? 0, direction === 0, brake)
     score.update(ride.distance, ride.time)
-    targets.update(ride)
+    targets.update(ride, dt)
     updateHud()
     environment?.update(ride)
     if (ride.finished) changeState('finished')
   }
   if (state !== 'paused') clock += dt
   world.update(ride, clock, state === 'menu')
+  gun.update(dt, state === 'playing')
   renderer.render(world.scene, world.camera)
   requestAnimationFrame(frame)
 }
 
 try {
   renderer = new WebGLRenderer({ canvas: document.querySelector('canvas'), antialias: true })
-  world = new World(await loadMaterials())
-  targets = new Targets(world)
+  const [materials, models] = await Promise.all([loadMaterials(), loadModels()])
+  world = new World(materials)
+  targets = new Targets(world, models)
+  gun = new Gun(world.camera, models.pistol)
+  // Only the imported standard materials respond to these lights.
+  const keyLight = new DirectionalLight(0xffdfb6, 2.2)
+  keyLight.position.set(-1, 2, 1)
+  world.camera.add(keyLight, keyLight.target, new HemisphereLight(0xe1faff, 0x829aa9, 1.4))
   if (window.AudioContext) bank = createLibrary()
   window.addEventListener('resize', resize)
   changeState('menu')

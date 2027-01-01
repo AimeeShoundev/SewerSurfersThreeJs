@@ -1,5 +1,6 @@
 import * as THREE from './vendor/three.module.min.js'
-import { generator, point, waterLevel } from './ride.mjs'
+import { AnimatedPest } from './models.mjs'
+import { generator, point, rotation, waterLevel } from './ride.mjs'
 import { points } from './score.mjs'
 
 // Draw each pest once, then reuse its texture and silhouette for all sections.
@@ -9,7 +10,7 @@ function pest(type) {
   const ctx = canvas.getContext('2d')
   const ink = '#14131b'
   const gold = '#ffdc71'
-  const colors = { cockroach: '#eb6c38', spider: '#e54556', rat: '#c9b8ab', snake: '#9dd645' }
+  const colors = { rat: '#c9b8ab', snake: '#9dd645' }
   const color = colors[type]
   ctx.lineJoin = ctx.lineCap = 'round'
   ctx.shadowColor = color
@@ -34,32 +35,7 @@ function pest(type) {
       oval(x + side * gap, y, 2, 4, ink)
     }
   }
-  if (type === 'spider' || type === 'cockroach') {
-    const spider = type === 'spider'
-    for (const side of [-1, 1]) {
-      ctx.save()
-      ctx.translate(96, 0)
-      ctx.scale(side, 1)
-      const legs = spider
-        ? 'M20 80 L48 35 78 25 M28 90 L62 64 86 70 M26 100 L65 112 86 130 M22 110 L45 146 74 163'
-        : 'M20 75 L52 59 77 73 M22 100 L60 100 76 116 M21 122 L45 151 67 162'
-      stroke(legs, 12)
-      stroke(legs, 5, color)
-      if (!spider) stroke('M10 56 Q49 3 73 19', 5, color)
-      ctx.restore()
-    }
-    oval(96, 106, spider ? 38 : 32, spider ? 40 : 55, color)
-    if (spider) {
-      stroke('M83 119 L109 142 M109 119 L83 142', 8, ink)
-      oval(96, 85, 30, 25, ink)
-      eyes(96, 85, 12)
-    } else {
-      stroke('M96 80 V157 M73 86 Q95 102 119 86 M70 115 Q96 128 122 115', 5)
-      oval(96, 61, 25, 20, ink)
-      eyes(96, 62, 10)
-    }
-  } else if (type === 'rat') {
-    stroke('M128 129 Q178 139 173 95 T151 54', 9, '#e79592')
+  if (type === 'rat') {    stroke('M128 129 Q178 139 173 95 T151 54', 9, '#e79592')
     oval(103, 116, 49, 33, color)
     oval(53, 66, 18, 19, '#eb9099')
     oval(103, 64, 18, 19, '#eb9099')
@@ -86,9 +62,11 @@ function pest(type) {
 const types = Object.keys(points)
 
 export class Targets {
-  constructor(world) {
+  constructor(world, models) {
     this.world = world
-    this.art = Object.fromEntries(types.map(type => [type, pest(type)]))
+    this.models = models
+    this.art = { rat: pest('rat'), snake: pest('snake') }
+    this.falling = new Set()
     this.ray = new THREE.Raycaster()
     this.active = new Set()
     this.paths = new WeakMap()
@@ -102,18 +80,36 @@ export class Targets {
     if (!path.fork) {
       for (let d = 18; d < path.route.length - 5; d += 19 + random() * 11) {
         const type = types[Math.floor(random() * types.length)]
-        const sprite = new THREE.Sprite(this.art[type].material)
         const height = type === 'spider' ? .7 : waterLevel + 1.05
-        sprite.position.copy(point(path.sample(d), (random() - .5) * 4.6, height))
-        sprite.scale.setScalar(2.75)
-        enemies.push({ type, sprite, distance: path.start + d, defeated: false })
+        const frame = path.sample(d)
+        const position = point(frame, (random() - .5) * 4.6, height)
+        enemies.push({ type, position, rotation: rotation(frame), distance: path.start + d, defeated: false })
       }
     }
     this.paths.set(path, enemies)
     return enemies
   }
 
-  update(ride) {
+  spawn(enemy) {
+    if (this.art[enemy.type]) {
+      enemy.object = new THREE.Sprite(this.art[enemy.type].material)
+      enemy.object.scale.setScalar(2.75)
+    } else {
+      enemy.model = new AnimatedPest(this.models, enemy.type, enemy.distance)
+      enemy.object = enemy.model.root
+      enemy.object.rotation.copy(enemy.rotation)
+    }
+    enemy.object.position.copy(enemy.position)
+    this.world.scene.add(enemy.object)
+  }
+
+  update(ride, dt) {
+    for (const model of this.falling) {
+      if (ride.finished || model.fall(dt)) {
+        model.dispose()
+        this.falling.delete(model)
+      }
+    }
     const visible = new Set()
     if (!ride.finished) {
       for (const path of [ride.path, ...ride.next]) {
@@ -121,12 +117,16 @@ export class Targets {
           const ahead = enemy.distance - ride.distance
           if (enemy.defeated || ahead < 1 || ahead > 48) continue
           visible.add(enemy)
-          if (!this.active.has(enemy)) this.world.scene.add(enemy.sprite)
+          if (!this.active.has(enemy)) this.spawn(enemy)
+          enemy.model?.update(ahead, dt)
         }
       }
     }
     for (const enemy of this.active) {
-      if (!visible.has(enemy)) enemy.sprite.removeFromParent()
+      if (visible.has(enemy)) continue
+      enemy.model?.dispose()
+      enemy.object.removeFromParent()
+      enemy.model = enemy.object = null
     }
     this.active = visible
   }
@@ -137,11 +137,13 @@ export class Targets {
     let nearest = null
     let distance = Infinity
     for (const enemy of this.active) {
-      const hit = this.ray.intersectObject(enemy.sprite)[0]
+      const hit = this.ray.intersectObject(enemy.object).find(item => !item.object.isLine)
       if (!hit || hit.distance >= distance) continue
-      const u = Math.floor(hit.uv.x * 192)
-      const v = Math.floor((1 - hit.uv.y) * 192)
-      if (this.art[enemy.type].pixels[(v * 192 + u) * 4 + 3] < 77) continue
+      if (!enemy.model) {
+        const u = Math.floor(hit.uv.x * 192)
+        const v = Math.floor((1 - hit.uv.y) * 192)
+        if (this.art[enemy.type].pixels[(v * 192 + u) * 4 + 3] < 77) continue
+      }
       nearest = enemy
       distance = hit.distance
     }
@@ -152,7 +154,10 @@ export class Targets {
     this.ray.far = Infinity
     if (blocked) return null
     nearest.defeated = true
-    nearest.sprite.removeFromParent()
+    if (nearest.model) {
+      nearest.model.defeat()
+      this.falling.add(nearest.model)
+    } else nearest.object.removeFromParent()
     this.active.delete(nearest)
     return nearest
   }
