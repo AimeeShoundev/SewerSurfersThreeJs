@@ -12,4 +12,4 @@ Click or tap an enemy to shoot. Space fires at the center of the view. Cockroach
 
 Press Escape or P to pause or resume. Use the menu to adjust music volume and field of view. The music-note button mutes all audio during a ride.
 
-The ride starts with sewer sounds. Entering the first chosen tunnel starts the music. Later forks preview their tunnels in stereo. After six instruments, each new choice replaces an older layer. The full arrangement fades out after two more bars at the exit. A new run advances the seed and clears the mix.
+The ride starts with sewer sounds. Entering the first chosen tunnel starts the music. Later forks preview their instruments in stereo. Each choice adds a new beat and an instrument. After five to seven choices, the mix fades into a new song at a different tempo. The final arrangement plays for two more bars at the exit. A new run advances the seed and clears the mix.

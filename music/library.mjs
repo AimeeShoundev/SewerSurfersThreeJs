@@ -1,4 +1,5 @@
 import { generator } from '../ride.mjs'
+import { writeBeat } from './beats.mjs'
 
 // Four bars of D Dorian, alternating Dm9 and G9. All parts use the same
 // 16th-note grid, with the last two bars answering the first two.
@@ -11,7 +12,6 @@ const frequency = midi => 440 * 2 ** ((midi - 69) / 12)
 
 export const parts = {
   bass: ['rubber', 'sub'],
-  beat: ['break', 'four'],
   groove: ['clav', 'shaker'],
   lead: ['reed', 'glass'],
   harmony: ['chords', 'pad'],
@@ -22,7 +22,7 @@ export const parts = {
 
 // Mix each voice into a circular buffer. Reverb and release tails wrap
 // across the loop boundary, including notes played on the last offbeat.
-function synthesize(name) {
+function synthesize(name, beat) {
   const samples = new Float32Array(rate * duration)
   const random = generator(197)
   const noise = () => random() * 2 - 1
@@ -59,9 +59,10 @@ function synthesize(name) {
     })
   }
 
-  function drum(step, type, level) {
+  function drum(step, type, level, pitch = 1) {
     let last = 0
-    voice(step, .42, level, t => {
+    voice(step, .42, level, elapsed => {
+      const t = elapsed * pitch
       const n = noise()
       const hiss = n - last
       last = n
@@ -73,12 +74,15 @@ function synthesize(name) {
         return (.65 * n + .52 * Math.sin(tau * 185 * t)) * Math.exp(-t * 17)
       }
       if (type === 'hat') return hiss * Math.exp(-t * 49)
+      if (type === 'tom') return Math.sin(tau * (116 * t + 1.3 * (1 - Math.exp(-t * 36)))) * Math.exp(-t * 14)
+      if (type === 'shaker') return hiss * Math.min(1, t * 100) * Math.exp(-t * 30)
       const ring = Math.sin(940 * t) + .51 * Math.sin(2470 * t) + .28 * Math.sin(5131 * t)
       return (ring + hiss * .45) * Math.exp(-t * (type === 'pipe' ? 10 : 24))
     })
   }
 
-  for (let bar = 0; bar < 4; bar++) {
+  if (beat) writeBeat(drum, beat.seed, beat.stage, beat.order)
+  for (let bar = 0; !beat && bar < 4; bar++) {
     const start = 16 * bar
     const root = bar % 2 ? 31 : 38
     const answer = bar >= 2
@@ -91,13 +95,6 @@ function synthesize(name) {
         const pitch = root + (answer && step >= 13 ? 7 : offset)
         note(start + step, pitch, step === 0 ? .36 : .19, step === 0 ? 1 : .72, 'bass')
       }
-    } else if (name === 'break' || name === 'four') {
-      const kicks = name === 'four' ? [0, 4, 8, 12] : [0, 6, 10, 15]
-      for (const step of kicks) drum(start + step, 'kick', 1)
-      for (const step of [4, 12]) drum(start + step, 'snare', .7)
-      for (const step of [2, 6, 10, 14]) drum(start + step, 'hat', .23)
-      if (answer) drum(start + 11, 'snare', .24)
-      if (bar === 3) for (const step of [13, 14, 15]) drum(start + step, 'snare', .36)
     } else if (name === 'pad' || name === 'chords') {
       for (const pitch of chord) {
         if (name === 'chords') {
@@ -147,6 +144,16 @@ function synthesize(name) {
   return samples
 }
 
+function loopBuffer(samples) {
+  const buffer = new AudioBuffer({ length: samples.length, sampleRate: rate, numberOfChannels: 1 })
+  buffer.copyToChannel(samples, 0)
+  return buffer
+}
+
+export function createBeat(seed, stage, order) {
+  return loopBuffer(synthesize(null, { seed, stage, order }))
+}
+
 export function createLibrary() {
   const bank = new Map()
   // A short struck-metal sound for the entrance fills, tuned to D4.
@@ -160,10 +167,7 @@ export function createLibrary() {
   }
   bank.set('strike', strike)
   for (const name of Object.values(parts).flat()) {
-    const samples = synthesize(name)
-    const buffer = new AudioBuffer({ length: samples.length, sampleRate: rate, numberOfChannels: 1 })
-    buffer.copyToChannel(samples, 0)
-    bank.set(name, buffer)
+    bank.set(name, loopBuffer(synthesize(name)))
   }
   return bank
 }

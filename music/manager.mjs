@@ -1,8 +1,10 @@
-import { tick, duration } from './library.mjs'
+import { createBeat, tick, duration } from './library.mjs'
+import { nextSong } from './beats.mjs'
 import { assignLayers } from './tunnels.mjs'
 
-const levels = { bass: .82, beat: .76, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36 }
-const lift = [1, 1.05, 1.1, 1.16, 1.22, 1.3]
+const levels = { bass: .82, lead: .56, harmony: .47, arpeggio: .44, groove: .42, metal: .4, texture: .36 }
+const beatLevels = [.72, .48, .32, .36, .26, .22, .2]
+const lift = [1, 1.02, 1.04, 1.07, 1.1, 1.12, 1.14]
 const fills = [[0], [0, 3], [0, 3, 7], [0, 2, 5, 7], [0, 2, 3, 7, 10], [0, 2, 3, 7, 10, 12]]
 
 function fade(param, target, start, length) {
@@ -21,12 +23,13 @@ export class MusicManager {
     this.mix = context.createGain()
     this.mix.connect(destination)
     this.voices = new Set()
-    this.collected = new Map()
+    this.collected = []
     this.previews = []
   }
 
   start(ride) {
     this.ride = ride
+    this.song = nextSong(ride.seed)
     this.events = new AbortController()
     const options = { signal: this.events.signal }
     ride.addEventListener('approach', () => this.preview(), options)
@@ -38,14 +41,15 @@ export class MusicManager {
   // loop. A late frame can delay an entrance but cannot shift its phase.
   nextTick() {
     const elapsed = this.context.currentTime + .008 - this.epoch
-    return Math.max(0, Math.ceil(elapsed / tick))
+    return Math.max(0, Math.ceil(elapsed * this.song.rate / tick))
   }
 
-  play(name, pan, volume) {
+  play(buffer, pan, volume) {
     const index = this.nextTick()
-    const start = this.epoch + index * tick
+    const start = this.epoch + index * tick / this.song.rate
     const source = this.context.createBufferSource()
-    source.buffer = this.bank.get(name)
+    source.buffer = buffer
+    source.playbackRate.value = this.song.rate
     source.loop = true
     const gain = this.context.createGain()
     const stereo = this.context.createStereoPanner()
@@ -68,11 +72,12 @@ export class MusicManager {
 
   preview() {
     const fork = this.ride.next[0].route
-    this.previews = assignLayers(fork, this.collected).map((layer, index) => {
+    const options = this.collected.length === this.song.length ? [] : this.collected
+    this.previews = assignLayers(fork, options).map((layer, index) => {
       // The opening stretch and first fork have only environmental sound.
-      if (!this.collected.size) return layer
+      if (!this.collected.length) return layer
       const pan = .88 * (2 * index / (fork.exits.length - 1) - 1)
-      const voice = this.play(layer.name, pan, .065)
+      const voice = this.play(this.bank.get(layer.name), pan, .065)
       return Object.assign(voice, layer)
     })
   }
@@ -93,34 +98,44 @@ export class MusicManager {
   }
 
   enter() {
-    const voice = this.selected
+    let voice = this.selected
     if (!voice || voice.route !== this.ride.path.route) return
-    const stage = Math.min(this.collected.size, lift.length - 1)
     this.selected = null
+    const reset = this.collected.length === this.song.length
+    const song = reset ? nextSong(voice.route.seed, this.song.rate) : this.song
+    const stage = reset ? 0 : this.collected.length
+    const beat = createBeat(voice.route.seed, stage, song.order)
+    const start = this.collected.length
+      ? this.epoch + this.nextTick() * tick / this.song.rate
+      : this.context.currentTime + .012
+    if (reset) {
+      // Start the next song on the old grid, with a clean downbeat and
+      // a short tail from the previous arrangement.
+      for (const layer of this.collected) {
+        for (const old of [layer, layer.beat]) {
+          fade(old.gain.gain, 0, start, .32)
+          old.source.stop(start + .34)
+          old.rejected = true
+        }
+      }
+      voice.source.stop(start)
+      voice.rejected = true
+      this.collected = []
+      this.song = song
+    }
     if (!stage) {
-      this.epoch = this.context.currentTime + .012
-      const first = this.play(voice.name, 0, levels[voice.role])
-      this.collected.set(voice.role, { ...first, name: voice.name })
-      this.fill(stage, this.epoch)
-      return
+      this.epoch = start
+      const { name, role } = voice
+      voice = this.play(this.bank.get(name), 0, levels[role])
+      Object.assign(voice, { name, role })
+    } else {
+      fade(voice.stereo.pan, 0, start, .08)
+      fade(voice.gain.gain, levels[voice.role], start, .035)
     }
-    const start = this.epoch + this.nextTick() * tick
-    // The mix stays bounded on long runs. Swap an existing instrument for
-    // its new variation, or fade the oldest non-rhythm stem out.
-    const replacing = this.collected.has(voice.role)
-    if (replacing || this.collected.size >= lift.length) {
-      const role = replacing ? voice.role : [...this.collected.keys()].find(key => key !== 'bass' && key !== 'beat')
-      const old = this.collected.get(role)
-      fade(old.gain.gain, 0, start, .45)
-      old.source.stop(start + .5)
-      this.collected.delete(role)
-    }
-    this.collected.set(voice.role, voice)
-    fade(voice.stereo.pan, 0, start, .08)
-    fade(voice.gain.gain, levels[voice.role], start, .035)
-    // Lift the whole arrangement as each tunnel adds a new instrument.
+    voice.beat = this.play(beat, 0, beatLevels[stage])
+    this.collected.push(voice)
     fade(this.mix.gain, lift[stage], start, .14)
-    this.fill(stage, start)
+    this.fill(Math.min(stage, fills.length - 1), start)
   }
 
   fill(stage, start) {
@@ -129,17 +144,17 @@ export class MusicManager {
     for (const [index, semitones] of pitches.entries()) {
       const hit = this.context.createBufferSource()
       hit.buffer = this.bank.get('strike')
-      hit.playbackRate.value = 2 ** (semitones / 12)
+      hit.playbackRate.value = this.song.rate * 2 ** (semitones / 12)
       const gain = this.context.createGain()
       gain.gain.value = index === pitches.length - 1 ? .15 : .095
       hit.connect(gain).connect(this.mix)
-      hit.start(start + index * tick)
+      hit.start(start + index * tick / this.song.rate)
     }
   }
 
   finish() {
     // Let the last choice play through the next two bars on the exit screen.
-    const end = this.epoch + (this.nextTick() + 32) * tick
+    const end = this.epoch + (this.nextTick() + 32) * tick / this.song.rate
     this.stop(end - .55, .55)
   }
 
