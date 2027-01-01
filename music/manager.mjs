@@ -21,7 +21,7 @@ export class MusicManager {
     this.mix = context.createGain()
     this.mix.connect(destination)
     this.voices = new Set()
-    this.collected = new Set()
+    this.collected = new Map()
     this.previews = []
   }
 
@@ -94,17 +94,28 @@ export class MusicManager {
 
   enter() {
     const voice = this.selected
-    if (!voice || voice.route !== this.ride.path.route || this.collected.has(voice.role)) return
-    const stage = this.collected.size
-    this.collected.add(voice.role)
+    if (!voice || voice.route !== this.ride.path.route) return
+    const stage = Math.min(this.collected.size, lift.length - 1)
     this.selected = null
     if (!stage) {
       this.epoch = this.context.currentTime + .012
-      this.play(voice.name, 0, levels[voice.role])
+      const first = this.play(voice.name, 0, levels[voice.role])
+      this.collected.set(voice.role, { ...first, name: voice.name })
       this.fill(stage, this.epoch)
       return
     }
     const start = this.epoch + this.nextTick() * tick
+    // The mix stays bounded on long runs. Swap an existing instrument for
+    // its new variation, or fade the oldest non-rhythm stem out.
+    const replacing = this.collected.has(voice.role)
+    if (replacing || this.collected.size >= lift.length) {
+      const role = replacing ? voice.role : [...this.collected.keys()].find(key => key !== 'bass' && key !== 'beat')
+      const old = this.collected.get(role)
+      fade(old.gain.gain, 0, start, .45)
+      old.source.stop(start + .5)
+      this.collected.delete(role)
+    }
+    this.collected.set(voice.role, voice)
     fade(voice.stereo.pan, 0, start, .08)
     fade(voice.gain.gain, levels[voice.role], start, .035)
     // Lift the whole arrangement as each tunnel adds a new instrument.

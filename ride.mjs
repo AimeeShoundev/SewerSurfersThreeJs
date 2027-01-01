@@ -3,6 +3,7 @@ import { Vector3, Euler, MathUtils } from './vendor/three.module.min.js'
 export const radius = 4.6
 export const waterLevel = -2.6
 export const speedMultiplier = 2
+export const runDuration = 30 * 60
 const { clamp, lerp, smoothstep } = MathUtils
 
 export function generator(seed) {
@@ -12,22 +13,19 @@ export function generator(seed) {
   }
 }
 
-function network(seed) {
+// Generate only the next fork. Branches share the same onward route, and
+// the selected branch gets its successor when the rider enters it.
+function nextFork(seed, junction) {
+  seed >>>= 0
   const random = generator(seed)
-  const route = (length, exits = []) => ({ length, exits, seed: Math.floor(random() * 4294967296) })
-  let next = route(45)
-  for (let i = 5; i >= 0; i--) {
-    const three = i === 1 || (i !== 0 && random() < .22)
-    const lengths = [48 + Math.floor(random() * 44), 165 + Math.floor(random() * 145)]
-    if (three) lengths.push(35 + Math.floor(random() * 100))
-    const exits = []
-    while (lengths.length) {
-      const index = Math.floor(random() * lengths.length)
-      exits.push(route(lengths.splice(index, 1)[0], [next]))
-    }
-    next = route(46, exits)
+  const lengths = [65 + Math.floor(random() * 55), 165 + Math.floor(random() * 145)]
+  if (junction > 0 && random() < .3) lengths.push(90 + Math.floor(random() * 85))
+  const exits = []
+  while (lengths.length) {
+    const index = Math.floor(random() * lengths.length)
+    exits.push({ length: lengths.splice(index, 1)[0], seed: Math.floor(random() * 4294967296), exits: [] })
   }
-  return route(96, [next])
+  return { length: 46, seed, exits }
 }
 
 export function rotation(frame) {
@@ -41,6 +39,7 @@ export function point(frame, x, y, forward = 0) {
 class Passage {
   constructor(route, origin, start = 0, turn = 0, branch = false) {
     this.route = route
+    this.stage = 0
     this.start = start
     this.fork = route.exits.length > 1
     this.frames = [origin]
@@ -56,7 +55,7 @@ class Passage {
         kink = random() < .24 ? Math.sign(curve) * .042 : 0
       }
       const previous = this.frames[i - 1]
-      const straight = route.exits.length !== 1 || (!start && i < 22)
+      const straight = this.fork || (!start && i < 22)
       const opening = branch && i <= 22
       const bend = curve + (phase < 8 ? kink : 0)
       const yaw = opening
@@ -100,7 +99,8 @@ export class Ride extends EventTarget {
   constructor(seed) {
     super()
     this.seed = seed
-    this.path = new Passage(network(seed), { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
+    const opening = { length: 96, seed, exits: [nextFork(seed ^ 0xc0954, 0)] }
+    this.path = new Passage(opening, { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
     this.next = this.path.successors()
     this.position = this.offset = this.velocity = this.time = this.junctions = 0
     this.flowSpeed = 15
@@ -160,6 +160,13 @@ export class Ride extends EventTarget {
     this.time += step / this.speed
     this.position += step
 
+    // Finish at the end of the current tunnel after 30 active minutes.
+    // A fork already in progress still leads to its chosen passage.
+    if (this.time >= runDuration && !fork && !this.approaching && this.next.length) {
+      this.path.route.exits = []
+      this.path.terminal = true
+      this.next = []
+    }
     if (!fork && !this.approaching && this.next[0]?.fork && this.path.route.length - this.position <= 80) {
       this.approaching = true
       this.dispatchEvent(new Event('approach'))
@@ -181,6 +188,10 @@ export class Ride extends EventTarget {
     this.previous = this.path
     this.position -= this.path.route.length
     this.path = this.next[this.lane]
+    if (fork && this.time < runDuration) {
+      this.path.route.exits = [nextFork(this.path.route.seed ^ 0x41a7c, this.junctions)]
+    }
+    this.path.terminal = !this.path.route.exits.length
     this.next = this.path.successors()
     if (fork) this.offset = 0
     this.committed = -1
@@ -190,5 +201,7 @@ export class Ride extends EventTarget {
       this.dispatchEvent(new Event('enter'))
     }
     if (this.path.fork) this.junctions++
+    this.path.stage = this.junctions
+    for (const path of this.next) path.stage = this.junctions + (path.fork ? 1 : 0)
   }
 }

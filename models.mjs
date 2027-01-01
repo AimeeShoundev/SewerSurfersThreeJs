@@ -5,10 +5,25 @@ import { clone } from './vendor/SkeletonUtils.js'
 export async function loadModels() {
   const loader = new GLTFLoader()
   const names = ['roachanimated', 'gun', 'Spider_Distance', 'Spider_Walking', 'Spider_Running',
-    'Spider_Idle', 'Spider_Attack', 'Spider_Killed', 'Spider_Dead']
+    'Spider_Idle', 'Spider_Attack', 'Spider_Killed', 'Spider_Dead', 'mouse']
   const files = await Promise.all(names.map(name => loader.loadAsync('assets/' + name + '.glb')))
   const [roach, pistol, distant, spider] = files
-  const clips = Object.fromEntries(files.slice(3).map(file => [file.animations[0].name, file.animations[0]]))
+  const clips = Object.fromEntries(files.slice(3, -1).map(file => [file.animations[0].name, file.animations[0]]))
+  const mouse = files.at(-1).scene
+  mouse.traverse(mesh => {
+    if (mesh.isMesh) mesh.material.emissive.copy(mesh.material.color).multiplyScalar(.4)
+  })
+  // This GLB has a static body and no paws or skeleton.
+  const paw = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), mouse.getObjectByName('Nose').material)
+  paw.scale.set(.09, .07, .16)
+  for (const x of [-.25, .25]) {
+    for (const z of [-.59, .35]) {
+      const foot = paw.clone()
+      foot.name = 'Paw'
+      foot.position.set(x, -.1, z)
+      mouse.add(foot)
+    }
+  }
 
   // Keep the animated mesh hierarchy, dropping the roach export's unused
   // camera and control nodes before cloning it for individual targets.
@@ -39,7 +54,7 @@ export async function loadModels() {
   return {
     roach: roach.scene, center, clip,
     spider: spider.scene, distant: distant.scene, clips,
-    pistol: pistol.scene
+    pistol: pistol.scene, mouse
   }
 }
 
@@ -57,7 +72,16 @@ export class AnimatedPest {
       this.mixer = new THREE.AnimationMixer(model)
       const action = this.mixer.clipAction(models.clip).play()
       action.time = 2 + distance % 28
-      action.timeScale = 4
+      action.timeScale = 2
+    } else if (type === 'mouse') {
+      this.mouse = models.mouse.clone()
+      this.mouse.scale.setScalar(1.45)
+      this.mouse.position.y = -.48
+      this.root.add(this.mouse)
+      this.paws = this.mouse.children.filter(mesh => mesh.name === 'Paw')
+      this.tail = this.mouse.getObjectByName('Long_Pink_Tail')
+      this.ears = this.mouse.children.filter(mesh => mesh.name.startsWith('Ear'))
+      this.phase = distance
     } else {
       this.setSpider(true)
     }
@@ -85,11 +109,25 @@ export class AnimatedPest {
   }
 
   update(ahead, dt) {
+    if (this.mouse) {
+      this.phase += dt * 11
+      const swing = Math.sin(this.phase)
+      this.mouse.position.y = -.48 + .022 * Math.cos(this.phase * 2)
+      this.mouse.rotation.z = .05 * swing
+      this.tail.rotation.y = .22 * Math.sin(this.phase * .5)
+      for (const ear of this.ears) ear.rotation.z = .12 * swing
+      this.paws.forEach((foot, i) => {
+        const stride = (i === 0 || i === 3 ? 1 : -1) * swing
+        foot.position.z = (i % 2 ? .35 : -.59) + stride * .14
+        foot.position.y = -.1 + .09 * Math.max(0, stride)
+      })
+      return
+    }
     if (this.type === 'spider') {
       if (this.distant && ahead < 26) this.setSpider(false)
       this.play(ahead > 27 ? 'Walking' : ahead > 8 ? 'Running' : 'Attack')
     }
-    this.mixer.update(dt)
+    this.mixer.update(dt * .65)
   }
 
   defeat() {
@@ -118,7 +156,7 @@ export class AnimatedPest {
 
   dispose() {
     this.root.removeFromParent()
-    this.mixer.stopAllAction()
+    this.mixer?.stopAllAction()
     this.root.traverse(mesh => mesh.skeleton?.dispose())
   }
 }

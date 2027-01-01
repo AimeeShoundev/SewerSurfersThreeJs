@@ -1,9 +1,9 @@
-export const points = { cockroach: 10, spider: 20, rat: 30, snake: 40 }
+export const points = { cockroach: 10, spider: 20, mouse: 30 }
 const bestKey = 'sewer-surfer.personal-best'
 
 export class RunScore {
   constructor() {
-    this.kills = { cockroach: 0, spider: 0, rat: 0, snake: 0 }
+    this.kills = { cockroach: 0, spider: 0, mouse: 0 }
     this.defeated = new WeakSet()
     this.hits = this.shots = this.combo = this.highest = 0
     this.distance = this.hitPoints = 0

@@ -4,12 +4,12 @@ This Three.js port of the Unity game runs locally with Node.js and a WebGL 2 bro
 
 Run `npm start` in this directory and open [the game](http://127.0.0.1:8047/).
 
-Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. Find the shortest route through six forks to the exit.
+Steer with A/D or the left and right arrows. W or Up centers the tube. Hold S or Down to brake. At a fork, tap a direction to select a tunnel. W or Up selects the middle tunnel at a three-way fork. The bright green rim marks your choice. The exit appears after 30 minutes of active play.
 
 On touchscreens, hold the left, middle, or right part of the view to steer.
 
-Click or tap an enemy to shoot. Space fires at the center of the view. Cockroaches, spiders, rats and snakes are worth 10, 20, 30 and 40 points respectively. Consecutive hits multiply those points up to 5×. A miss or more than five seconds between hits resets the combo. Every 10 meters adds one point. The browser saves your personal best.
+Click or tap an enemy to shoot. Space fires at the center of the view. Cockroaches, spiders and mice are worth 10, 20 and 30 points respectively. Consecutive hits multiply those points up to 5×. A miss or more than five seconds between hits resets the combo. Every 10 meters adds one point. The browser saves your personal best.
 
 Press Escape or P to pause or resume. Use the menu to adjust music volume and field of view. The music-note button mutes all audio during a ride.
 
-The ride starts with sewer sounds. Entering the first chosen tunnel starts the music. Later forks preview their tunnels in stereo, and each chosen instrument stays in the mix. The full arrangement fades out after two more bars at the exit. A new run advances the seed and clears the mix.
+The ride starts with sewer sounds. Entering the first chosen tunnel starts the music. Later forks preview their tunnels in stereo. After six instruments, each new choice replaces an older layer. The full arrangement fades out after two more bars at the exit. A new run advances the seed and clears the mix.

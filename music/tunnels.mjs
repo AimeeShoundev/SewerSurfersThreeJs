@@ -6,6 +6,7 @@ import { parts } from './library.mjs'
 export function assignLayers(fork, collected) {
   const random = generator(fork.seed ^ 0x745ec1)
   const available = Object.keys(parts).filter(role => !collected.has(role))
+  const active = [...collected.keys()]
   const pick = list => list.splice(Math.floor(random() * list.length), 1)[0]
   const roles = []
   if (!collected.size) {
@@ -17,12 +18,14 @@ export function assignLayers(fork, collected) {
     if (pitched.length) roles.push(pick(pitched))
   }
   while (roles.length < fork.exits.length) {
-    roles.push(pick(available.filter(role => !roles.includes(role))))
+    const unused = available.filter(role => !roles.includes(role))
+    roles.push(pick(unused.length ? unused : active.filter(role => !roles.includes(role))))
   }
   return fork.exits.map(route => {
     const role = pick(roles)
     const variations = parts[role]
-    const name = variations[Math.floor(generator(route.seed ^ 0xdac83e)() * variations.length)]
+    const options = variations.filter(name => name !== collected.get(role)?.name)
+    const name = options[Math.floor(generator(route.seed ^ 0xdac83e)() * options.length)]
     return { route, role, name }
   })
 }
