@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Sewer Surfer</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas aria-label="First-person sewer ride"></canvas>
+  <main>
+    <section id="menu">
+      <img id="title" src="assets/Title.png" alt="Sewer Surfer">
+      <p id="description">Find the exit. Every fork changes your route.</p>
+      <div id="controls"><kbd>A</kbd><kbd>D</kbd> or <kbd>←</kbd><kbd>→</kbd> to steer</div>
+      <button id="start" disabled>Loading…</button>
+      <div class="settings">
+        <button id="sound" aria-pressed="true">Sound on</button>
+        <label>Field of view <input id="fov" type="range" min="68" max="100" value="84"><output id="angle">84°</output></label>
+      </div>
+    </section>
+    <section id="hud" hidden>
+      <div class="stats"><span id="time">0:00</span><span id="distance">0 m</span><span id="forks">Forks 0</span></div>
+      <button id="pause" aria-label="Pause">Ⅱ</button>
+      <div id="lanes" hidden></div>
+      <div id="touch"><button aria-label="Steer left">←</button><button aria-label="Steer right">→</button></div>
+    </section>
+  </main>
+  <script type="module" src="game.mjs"></script>
+</body>
+</html>
