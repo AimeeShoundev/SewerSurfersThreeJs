@@ -91,6 +91,7 @@ function changeState(next) {
   pointers.clear()
   taps.clear()
   ui.feedback.replaceChildren()
+  world.clearDamage()
   ui.menu.hidden = playing || state === 'upgrade' || state === 'escaping'
   ui.upgrades.hidden = state !== 'upgrade'
   ui.hud.hidden = !playing
@@ -123,9 +124,9 @@ function start() {
 }
 
 function rewardTunnel() {
+  score.update(ride.distance, ride.time, ride.scoreMult, ride.scoredDistance)
   if (ride.path.route.theme !== 'secret') return
-  score.bonus += 500
-  feedback(world.camera.getWorldPosition(new Vector3()).add(world.camera.getWorldDirection(new Vector3()).multiplyScalar(8)), 500, 'SECRET TUNNEL!')
+  feedback(world.camera.getWorldPosition(new Vector3()).add(world.camera.getWorldDirection(new Vector3()).multiplyScalar(8)), score.reward(500), 'SECRET TUNNEL!')
 }
 
 function pause() {
@@ -137,9 +138,6 @@ for (const button of ui.upgrades.querySelectorAll('button')) {
   button.onclick = () => {
     if (state !== 'upgrade') return
     ride.upgrade(button.dataset.upgrade)
-    score.health = 3
-    score.recoverAt = 0
-    ride.wipeoutUntil = 0
     start()
   }
 }
@@ -226,11 +224,15 @@ function shoot(x, y, controller) {
     ? clowns.hit(enemy, hit.mesh, ride, score, environment) : score.shot(enemy, ride.time)
   updateHud()
   if (!award) return
-  feedback(enemy.position, award, clown ? '100%' : '')
+  feedback(enemy.position, award, clown ? '100%' : '', enemy.size)
   environment?.rewardHit(score.combo, x)
 }
 
-function feedback(origin, award, message = '') {
+function feedback(origin, award, message = '', size = 0) {
+  if (message.endsWith('%')) {
+    world.showDamage(origin, size, message, award)
+    return
+  }
   if (vr?.active) {
     vr.feedback(message, award)
     return
@@ -239,9 +241,9 @@ function feedback(origin, award, message = '') {
   hitLabels.get(origin)?.remove()
   const label = document.createElement('span')
   hitLabels.set(origin, label)
-  label.textContent = [message, award ? '+' + award : ''].filter(Boolean).join(' ')
+  label.textContent = [message, award > 0 ? '+' + award : award < 0 ? '−' + -award : ''].filter(Boolean).join(' ')
+  label.classList.toggle('loss', award < 0)
   label.classList.toggle('bonus', score.combo > 1 && award > 0)
-  label.classList.toggle('impact', message.endsWith('%'))
   label.style.left = Math.max(15, Math.min(85, (position.x + 1) * 50)) + '%'
   label.style.top = Math.max(15, Math.min(85, (1 - position.y) * 50)) + '%'
   label.addEventListener('animationend', () => label.remove(), { once: true })
@@ -255,7 +257,8 @@ function display(element, value) {
 function updateHud() {
   display(ui.score, String(score.total))
   display(ui.distance, Math.floor(score.distance) + ' m')
-  display(ui.health, '♥'.repeat(score.health) + '♡'.repeat(3 - score.health) + (ride.shields ? ' ◈' + ride.shields : ''))
+  display(ui.rate, '×' + ride.scoreMult + (ride.shields ? '  ◈' + ride.shields : ''))
+  ui.rate.classList.toggle('fast', ride.scoreMult > 1)
   const damaged = ride.shakeUntil > ride.time
   if (ui.damage.hidden === damaged) ui.damage.hidden = !damaged
   if (ui.speedLines.hidden === ride.boosting) ui.speedLines.hidden = !ride.boosting
@@ -287,6 +290,8 @@ function showResults() {
   ui.hits.textContent = defeated
   ui.clowns.textContent = defeated - pests
   ui.nearMisses.textContent = score.nearMisses
+  ui.gems.textContent = score.gems
+  ui.lost.textContent = score.lost
 }
 
 function frame(now) {
@@ -301,7 +306,7 @@ function frame(now) {
     const brake = input?.brake || keys.has('KeyS') || keys.has('ArrowDown')
     const sector = ride.sector
     ride.advance(dt, direction ?? 0, direction === 0, brake)
-    score.update(ride.distance, ride.time)
+    score.update(ride.distance, ride.time, ride.scoreMult, ride.scoredDistance)
     obstacles.update(ride, score)
     clowns.update(ride, score, dt, environment)
     targets.update(ride, dt)
@@ -325,7 +330,7 @@ try {
   const [materials, models, puppets] = await Promise.all([loadMaterials(), loadModels(), loadPuppets()])
   world = new World(materials)
   targets = new Targets(world, models)
-  obstacles = new Obstacles(world, feedback)
+  obstacles = new Obstacles(world, feedback, models.gems)
   clowns = new Clowns(world, puppets, feedback)
   gun = new Gun(world.camera, models.pistol)
   if (navigator.xr?.isSessionSupported) {

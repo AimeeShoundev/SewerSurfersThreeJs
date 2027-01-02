@@ -36,6 +36,29 @@ export function thrownTrash(kind) {
   return root
 }
 
+function alligator(root) {
+  const green = 0x416438
+  const dark = 0x25422b
+  const jaw = new THREE.Group()
+  root.userData.jaw = jaw
+  root.add(jaw)
+  jaw.position.set(0, .27, .2)
+  part(root, 'sphere', dark, [0,.22,-.75], [1.45,.68,2.25])
+  part(root, 'sphere', green, [0,.06,-2.18], [.57,.35,2.22])
+  part(root, 'box', green, [0,.11,.85], [.94,.24,1.3])
+  part(jaw, 'box', green, [0,.21,.63], [.94,.31,1.32])
+  part(jaw, 'box', 0x5e2b21, [0,.045,.63], [.86,.06,1.23])
+  for (const side of [-1, 1]) {
+    part(root, 'sphere', green, [side*.67,.09,-.58], [.68,.31,.62])
+    part(jaw, 'sphere', 0xffb922, [side*.34,.46,.15], [.28,.25,.23])
+    part(jaw, 'sphere', 0x101209, [side*.34,.47,.26], [.08,.23,.08])
+    for (let i = 0; i < 5; i++) {
+      part(jaw, 'tooth', 0xffedbf, [side*.4,-.035,.25+i*.21], [.12,.21,.12]).rotation.z = Math.PI
+      part(root, 'tooth', 0xffedbf, [side*.41,.26,.3+i*.21], [.12,.19,.12])
+    }
+  }
+}
+
 function trash(root) {
   const random = generator(702)
   part(root, 'sphere', 0x423a23, [0, -.07, 0], [2.8, .45, 3.7])
@@ -67,11 +90,12 @@ function trash(root) {
 }
 
 export class Obstacles {
-  constructor(world, feedback) {
+  constructor(world, feedback, gems) {
     this.world = world
     this.feedback = feedback
     this.paths = new WeakMap()
-    this.pool = []
+    this.gems = gems
+    this.pool = new Map()
     this.active = new Set()
   }
 
@@ -81,14 +105,25 @@ export class Obstacles {
     const random = generator(path.route.seed ^ 0x2aa91b)
     if (!path.fork && !path.terminal) {
       const { sector, route } = path
-      const calm = route.pace < .9
-      const spacing = (calm ? 125 : 94) - sector * 8
-      const first = !path.start ? 68 : route.fall || route.rapids ? 96 : 42 + random() * 18
+      const slow = route.rings === false
+      const spacing = (slow ? 96 : 88) - sector * 7
+      const first = !path.start ? 68 : slow ? 43 + random() * 4 : route.fall || route.rapids ? 96 : 42 + random() * 18
       for (let d = first; d < route.length - 18; d += spacing + random() * 32) {
         const side = random() < .5 ? -1 : 1
-        const size = .85 + random() * .27
-        const x = side * (path.start ? 2.1 - sector * .12 + random() * .48 : 1.8)
-        items.push({ type: 'trash', hazard: true, d, x, size, phase: random() * Math.PI * 2, passed: false })
+        const gator = slow && (!items.length || random() < .45 + sector * .07)
+        const size = gator ? 1 + sector * .04 : .85 + random() * .27
+        const x = side * (gator ? 1.45 - sector * .08 : path.start ? 2.1 - sector * .12 + random() * .48 : 1.8)
+        items.push({ type: gator ? 'alligator' : 'trash', d, x, size, phase: random() * Math.PI * 2 })
+      }
+      const count = route.rings ? 4 : route.theme === 'treasure' ? 3 : 1
+      for (let i = 0; i < count; i++) {
+        let d = 18 + (route.length - 33) * (i + .45) / count
+        if (items.some(item => Math.abs(item.d - d) < 12)) {
+          if (count > 1) continue
+          d = 18
+        }
+        const index = Math.floor(random() * 5)
+        items.push({ type: 'gem', index, d, x: (random() - .5) * 4.6, size: 1, phase: random() * Math.PI * 2 })
       }
     }
     this.paths.set(path, items)
@@ -96,19 +131,25 @@ export class Obstacles {
   }
 
   spawn(item) {
-    item.root = this.pool.pop() ?? new THREE.Group()
-    if (!item.root.children.length) trash(item.root)
+    const key = item.type === 'gem' ? item.index : item.type
+    if (!this.pool.has(key)) this.pool.set(key, [])
+    item.root = this.pool.get(key).pop() ?? new THREE.Group()
+    if (!item.root.children.length) {
+      if (item.type === 'gem') item.root.add(this.gems[item.index].clone())
+      else if (item.type === 'alligator') alligator(item.root)
+      else trash(item.root)
+    }
     item.root.scale.setScalar(item.size)
     this.world.scene.add(item.root)
   }
 
   release(item) {
     item.root.removeFromParent()
-    this.pool.push(item.root)
+    this.pool.get(item.type === 'gem' ? item.index : item.type).push(item.root)
     item.root = null
   }
 
-  animate(item, path, ride) {
+  animate(item, path, ride, ahead) {
     const { root, phase } = item
     const time = ride.time + phase
     const frame = path.sample(item.d)
@@ -116,6 +157,17 @@ export class Obstacles {
       + .13 * Math.sin((path.start + item.d) * .7 - ride.time * 6)
     root.position.copy(point(frame, item.x, waterLevel + .04 + wave))
     root.rotation.copy(rotation(frame))
+    if (item.type === 'gem') {
+      root.position.copy(point(frame, item.x, waterLevel + 1.04 + .15 * Math.sin(time * 3)))
+      root.rotateY(time * 2.9)
+      return
+    }
+    if (item.type === 'alligator') {
+      const snap = THREE.MathUtils.smoothstep(ahead, 1, 9)
+      root.userData.jaw.rotation.x = -.88 * snap + .05 * Math.sin(time * 5)
+      root.rotateZ(.07 * Math.sin(time * 2))
+      return
+    }
     root.rotateZ(.1 * Math.sin(time * 2))
     root.rotateX(.07 * Math.cos(time * 4))
     root.rotateY(.35 * Math.sin(time * .7))
@@ -124,8 +176,10 @@ export class Obstacles {
   cross(item, ride, score, ahead) {
     // Sweep the tube rim across the island's elliptical footprint. This
     // catches a glancing hit even if a slow frame skips the island center.
-    const width = 1.4 * item.size + 1.11
-    const length = 1.85 * item.size + 1.11
+    const gator = item.type === 'alligator'
+    const gem = item.type === 'gem'
+    const width = gem ? 1.4 : (gator ? .65 : 1.4) * item.size + 1.11
+    const length = gem ? 1.4 : (gator ? 1.55 : 1.85) * item.size + 1.11
     const x = (ride.offset - item.x) / width
     const z = ahead / length
     const dx = x - (item.lastX ?? x)
@@ -138,16 +192,18 @@ export class Obstacles {
     item.closest = Math.min(item.closest ?? Infinity, gap)
     if (gap <= 0) {
       item.passed = true
-      const shielded = ride.shields > 0
-      const hit = score.crash(ride, Math.sign(x) || -Math.sign(item.x))
-      if (hit) this.feedback(item.root.position, 0, '−1 ♥')
-      else if (shielded && !ride.shields) this.feedback(item.root.position, 0, 'SHIELD!')
+      if (gem) {
+        score.gems++
+        this.feedback(item.root.position, score.reward(100 + item.index * 50), 'GEM!')
+        return
+      }
+      const loss = score.crash(ride, Math.sign(x) || -Math.sign(item.x), gator ? 150 : 100)
+      this.feedback(item.root.position, -loss, loss === null ? 'SHIELD!' : gator ? 'BITE!' : 'TRASH!')
     } else if (ahead <= -length) {
       item.passed = true
-      if (item.closest >= .55) return
+      if (gem || item.closest >= .55) return
       score.nearMisses++
-      score.bonus += 75
-      this.feedback(item.root.position, 75, 'NEAR MISS!')
+      this.feedback(item.root.position, score.reward(75), 'NEAR MISS!')
     }
   }
 
@@ -158,8 +214,12 @@ export class Obstacles {
         const ahead = path.start + item.d - ride.distance
         if (ahead > 90 || ahead < -15 || (item.passed && ahead < -4)) continue
         if (!item.root) this.spawn(item)
-        this.animate(item, path, ride)
+        this.animate(item, path, ride, ahead)
         if (!item.passed && path === ride.path) this.cross(item, ride, score, ahead)
+        if (item.type === 'gem' && item.passed) {
+          if (!this.active.has(item)) this.release(item)
+          continue
+        }
         visible.add(item)
       }
     }

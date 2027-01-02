@@ -1,7 +1,7 @@
 import * as THREE from './vendor/three.module.min.js'
 
 export const types = ['peekaboo', 'giggles', 'balloon', 'twin', 'stretch', 'scribbles', 'smiley', 'ringmaster',
-  'forkhand', 'bucket', 'cart', 'doubleface']
+  'forkhand', 'bucket', 'cart', 'doubleface', 'ragtag', 'jester', 'pinstripe', 'button-eyes']
 
 // Each figure has its own cuts. The inner edge of the sleeve follows the
 // actual shoulder, coat and wrist instead of splitting the torso vertically.
@@ -18,7 +18,11 @@ const seams = [
   [.335,.556,.64,.78,.31,.29,.15,.244],
   [.35,.635,.595,.78,.41,.34,.25,.34],
   [.455,.69,.635,.84,.34,.29,.18,.28],
-  [.37,.61,.585,.79,.32,.296,.19,.266]
+  [.37,.61,.585,.79,.32,.296,.19,.266],
+  [.405,.616,.61,.752,.36,.34,.19,.26],
+  [.304,.54,.685,.91,.345,.343,.13,.235],
+  [.372,.605,.635,.805,.36,.34,.17,.26],
+  [.435,.619,.64,.79,.365,.335,.222,.28]
 ]
 
 // A continuous strip with adjustable edges lets the joints overlap slightly
@@ -44,22 +48,24 @@ function strip(cell, rows, px, py) {
 function cutFigure(cell, index) {
   const [neck, hips, wrist, end, shoulder, coat, palm, edge] = seams[index]
   const head = strip(cell, [[0,0,1], [neck + .014,0,1]], .5, neck)
+  const hem = index === 13 ? .285 : coat
   const torso = strip(cell, [
     [neck - .012, shoulder, 1 - shoulder], [neck + .06, coat, 1 - coat],
-    [hips + .012, coat, 1 - coat]
+    [hips + .012, hem, 1 - hem]
   ], .5, neck)
   const arms = [], hands = [], legs = []
   for (const side of [-1, 1]) {
     const mirror = x => side < 0 ? x : 1 - x
     const half = (y, inner, outer = 0) => side < 0 ? [y, outer, inner] : [y, 1 - inner, 1 - outer]
-    arms.push(strip(cell, [
-      half(neck, shoulder + .015), half(neck + .06, coat + .012), half(wrist + .015, edge)
-    ], mirror(shoulder), neck + .045))
+    const sleeve = [half(neck, shoulder + .015), half(neck + .06, coat + .012)]
+    if (index === 13) sleeve.push(half(.49, .28), half(.565, .26))
+    sleeve.push(half(wrist + .015, edge))
+    arms.push(strip(cell, sleeve, mirror(shoulder), neck + .045))
     hands.push(strip(cell, [
-      half(wrist - .012, edge), half(end, edge)
+      half(wrist - .012, edge), half(end, index === 12 ? .22 : edge)
     ], mirror(palm), wrist))
     legs.push(strip(cell, [
-      half(hips - .012, .5, coat), half(end, .5, edge), half(end + .02, .5), half(1, .5)
+      half(hips - .012, .5, hem), half(end, .5, index === 12 ? .22 : edge), half(end + .02, .5), half(1, .5)
     ], mirror(.43), hips))
   }
   return [head, torso, ...arms, ...legs, ...hands]
@@ -103,7 +109,8 @@ export async function loadPuppets() {
   const sheets = await Promise.all([
     loadSheet('puppets', 4, 2, 0),
     loadSheet('fork-clown', 1, 1, 8),
-    loadSheet('trash-clowns', 3, 1, 9)
+    loadSheet('trash-clowns', 3, 1, 9),
+    ...types.slice(12).map((name, index) => loadSheet(name, 1, 1, index + 12))
   ])
   const pieces = sheets.flat()
   const balloon = new THREE.CircleGeometry(.115, 20)
@@ -119,8 +126,13 @@ export class Puppet {
     this.root = new THREE.Group()
     this.paper = new THREE.Group()
     this.root.add(this.paper)
-    this.parts = art.pieces[types.indexOf(type)].map(({ geometry, material, x, y }, index) => {
-      const mesh = new THREE.Mesh(geometry, material)
+    const pieces = art.pieces[types.indexOf(type)]
+    // Keep the atlas and hit mask shared, but tint only this puppet.
+    const source = pieces[0].material
+    this.material = source.clone()
+    this.material.userData.contains = source.userData.contains
+    this.parts = pieces.map(({ geometry, x, y }, index) => {
+      const mesh = new THREE.Mesh(geometry, this.material)
       mesh.position.set(x, y, index * .001)
       this.paper.add(mesh)
       return mesh
@@ -175,10 +187,16 @@ export class Puppet {
     }
     this.age = 0
     this.impactTime = -Infinity
+    this.material.color.setRGB(1, 1, 1)
   }
 
   recoil() {
     this.impactTime = this.poseTime
+    this.flash(1)
+  }
+
+  flash(amount) {
+    this.material.color.setRGB(1 + amount * 1.4, 1 - amount * .98, 1 - amount * .98)
   }
 
   pose(t, phase, strength, look, height, reach = 0, target = 0, final = false) {
@@ -196,6 +214,7 @@ export class Puppet {
     legR.rotation.z = -.13 * swing
     this.paper.rotation.y = this.type === 'scribbles' ? .65 * Math.sin(t * 2 + phase) : .07 * twitch
     const impact = 1 - THREE.MathUtils.smoothstep(t - this.impactTime, 0, .22)
+    this.flash(impact)
     this.paper.rotation.z = .045 * swing + .19 * impact
     this.paper.rotation.x = -.24 * impact
     const extension = this.type === 'stretch' || this.type === 'ringmaster' ? 1 + .9 * strength : 1
@@ -255,6 +274,7 @@ export class Puppet {
 
   fall(dt) {
     this.age += dt
+    this.flash(1 - THREE.MathUtils.smoothstep(this.age, 0, .22))
     this.root.position.y -= (1 + this.age * 9) * dt
     this.paper.rotation.z += dt * 3
     this.paper.scale.x = Math.max(.05, 1 - this.age * 1.7)

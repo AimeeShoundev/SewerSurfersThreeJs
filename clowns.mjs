@@ -5,8 +5,9 @@ import { thrownTrash } from './obstacles.mjs'
 
 const { clamp, smoothstep } = THREE.MathUtils
 const regular = types.filter(type => type !== 'ringmaster')
-const riders = ['forkhand', 'bucket', 'cart', 'doubleface', 'giggles', 'smiley', 'balloon']
-const heavy = new Set(['cart', 'doubleface', 'stretch', 'smiley', 'balloon'])
+const riders = ['forkhand', 'bucket', 'cart', 'doubleface', 'giggles', 'smiley', 'balloon',
+  'ragtag', 'jester', 'pinstripe', 'button-eyes']
+const heavy = new Set(['cart', 'doubleface', 'stretch', 'smiley', 'balloon', 'jester', 'button-eyes'])
 
 function durability(type, sector, riding = false) {
   if (type === 'ringmaster') return 6
@@ -195,7 +196,7 @@ export class Clowns {
       this.rider = {
         type, riding: true, size: 3.25, hp: durability(type, ride.sector, true), age: 0, side: random() < .5 ? -1 : 1,
         phase: random() * 6.28, position: new THREE.Vector3(), throws: 0,
-        interval: 3.2 - ride.sector * .12, nextThrow: 2.3
+        interval: 4.6 - ride.sector * .15, nextThrow: 2.8
       }
       this.spawn(this.rider)
       audio?.clownSound(type, this.rider.side)
@@ -207,7 +208,7 @@ export class Clowns {
     const t = enemy.age
     // Match the player's current speed through bends and rapids, then
     // slow down after the last throw so the tube can be overtaken.
-    const lead = 12 + 24 * (1 - smoothstep(t, 0, 1.8)) - 10 * Math.max(0, t - 10.5)
+    const lead = 11 + 25 * (1 - smoothstep(t, 0, 2.5)) - 8 * Math.max(0, t - 16.5)
     if (lead < -2 || (ride.path.terminal && ride.position + lead > ride.path.route.length - 5)) {
       if (enemy.throws < 3) this.trash[enemy.throws].removeFromParent()
       this.rider = null
@@ -247,8 +248,9 @@ export class Clowns {
     }
     if (lead <= 1 && !enemy.passed) {
       enemy.passed = true
-      if (Math.abs(offset - x) < 1.75 && score.crash(ride, -enemy.side)) {
-        this.feedback(enemy.position, 0, 'HIT!')
+      if (Math.abs(offset - x) < 1.75) {
+        const loss = score.crash(ride, -enemy.side)
+        this.feedback(enemy.position, -loss, loss === null ? 'SHIELD!' : 'CLOWN!')
       }
     }
   }
@@ -267,12 +269,12 @@ export class Clowns {
     if (t < 1) return
     const offset = ride.offset - laneCenter(ride, ride.position)
     const gap = Math.abs(offset - shot.target) - 1.05
-    if (gap <= 0 && score.crash(ride, Math.sign(offset - shot.x))) {
-      this.feedback(shot.junk.position, 0, 'HIT!')
+    if (gap <= 0) {
+      const loss = score.crash(ride, Math.sign(offset - shot.x), 50)
+      this.feedback(shot.junk.position, -loss, loss === null ? 'SHIELD!' : 'TRASH!')
     } else if (gap > 0 && gap < .55) {
       score.nearMisses++
-      score.bonus += 75
-      this.feedback(shot.junk.position, 75, 'NEAR MISS!')
+      this.feedback(shot.junk.position, score.reward(75), 'NEAR MISS!')
     }
     shot.junk.removeFromParent()
     this.flight = null
@@ -290,8 +292,9 @@ export class Clowns {
     let turn = 0
     let strength = 0
     if (type === 'peekaboo') {
-      model.drain.position.copy(point(frame, side * 3.98, -.66))
-      model.drain.rotation.copy(rotation(frame))
+      const drain = path.sample(enemy.d - (enemy.drift ?? 0))
+      model.drain.position.copy(point(drain, side * 3.98, -.66))
+      model.drain.rotation.copy(rotation(drain))
       model.drain.rotateY(-side * 1.17)
       const pop = enemy.surprise
         ? 1 - smoothstep(ahead, enemy.reveal - 5, enemy.reveal)
@@ -323,7 +326,7 @@ export class Clowns {
       x = 0
       y = enemy.final ? 2.65 : 1.3
       strength = enemy.final ? .95 + .18 * swing : .55 + .3 * swing + .075 * (enemy.maxHp - enemy.hp)
-    } else if (type === 'stretch') {
+    } else if (type === 'stretch' || type === 'jester') {
       strength = close * .7 + .3 + .12 * swing
       y = .25
     }
@@ -373,10 +376,11 @@ export class Clowns {
         if (enemy.defeated || ahead < -3 || ahead > 92 || visible.size >= 14) continue
         // Skip encounters already overtaken during a chase.
         if (!enemy.model && enemy.type !== 'ringmaster' && (this.rider || ahead < 18)) continue
-        if (path === ride.path && !enemy.final && enemy.type !== 'peekaboo' && ahead > 5) {
-          // A drifting puppet keeps pace partway down the passage. Leave
-          // room at the fork and limit travel so it can still be overtaken.
-          const drift = Math.min(ride.speed * dt * .48, path.route.length - enemy.d - 10, 38 - (enemy.drift ?? 0))
+        const emerged = enemy.type !== 'peekaboo' || (enemy.surprise ? enemy.revealed : ahead <= 40)
+        if (path === ride.path && !enemy.final && emerged && ahead > 5) {
+          // Let the current carry the puppet after it emerges. Stop before
+          // the fork so the player can pass it without a sudden lane change.
+          const drift = Math.min(ride.speed * dt * .73, path.route.length - enemy.d - 10, 95 - (enemy.drift ?? 0))
           enemy.d += drift
           enemy.drift = (enemy.drift ?? 0) + drift
           ahead += drift
@@ -401,11 +405,11 @@ export class Clowns {
           enemy.passed = true
           const gap = enemy.model.grabGap(path.sample(enemy.d), ride.offset)
           if (gap < 0) {
-            if (score.crash(ride, -enemy.side)) this.feedback(enemy.position, 0, 'HIT!')
+            const loss = score.crash(ride, -enemy.side)
+            this.feedback(enemy.position, -loss, loss === null ? 'SHIELD!' : 'CLOWN!')
           } else if (gap >= 0 && gap < .65) {
-            score.bonus += 75
             score.nearMisses++
-            this.feedback(enemy.position, 75, 'PERFECT DODGE!')
+            this.feedback(enemy.position, score.reward(75), 'PERFECT DODGE!')
           }
         }
       }
@@ -429,13 +433,12 @@ export class Clowns {
       if (!mesh.visible) return 0
       mesh.visible = false
       audio?.clownSound('pop', enemy.side)
-      score.bonus += 25
-      this.feedback(mesh.getWorldPosition(new THREE.Vector3()), 25, 'BALLOON BUSTER!')
+      this.feedback(mesh.getWorldPosition(new THREE.Vector3()), score.reward(25), 'BALLOON BUSTER!')
     }
+    enemy.model.recoil()
     if (--enemy.hp > 0) {
-      enemy.model.recoil()
       const damage = Math.round(100 * (1 - enemy.hp / enemy.maxHp))
-      this.feedback(enemy.position, 0, damage + '%')
+      this.feedback(enemy.position, 0, damage + '%', enemy.size)
       return score.shot(enemy, ride.time, false)
     }
     const award = score.shot(enemy, ride.time)
@@ -446,7 +449,6 @@ export class Clowns {
     audio?.clownSound('rip', enemy.side)
     enemy.model.defeat()
     this.falling.add(enemy.model)
-    if (enemy.type === 'ringmaster') score.bonus += 500
-    return award
+    return enemy.type === 'ringmaster' ? award + score.reward(500) : award
   }
 }

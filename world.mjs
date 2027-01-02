@@ -228,7 +228,8 @@ export async function loadMaterials() {
       return ring
     }),
     water: surface(0xffffff, 0, textures[3], true),
-    sludge: sludgeMaterial(textures[3]),
+    sludge: fallMaterial(textures[3], false),
+    cascade: fallMaterial(textures[3], true),
     rust: surface(0xa9532e), steel: surface(0x737d77), dark: surface(0x15201e),
     lamp: surface(0xffce86, 4), ultraviolet: surface(0x843eff, 3),
     lime: surface(0xcaff42, 2), rim: surface(0x80a988, .4),
@@ -246,7 +247,7 @@ function lighting(path) {
   if (!path.start) return { color: palettes[0], rings: false }
   const random = generator(path.route.seed ^ 0xaff32)
   const intensity = path.sector / (sectors.length - 1)
-  const rings = !path.fork && (path.stage === 1 || (path.stage !== 2 && random() < .42 + intensity * .36))
+  const rings = Boolean(path.route.rings)
   const blacklight = !path.fork && !rings && (path.stage === 2 || random() < .2)
   const color = blacklight ? [.15, .02, .72] : sectors[path.sector].light
   const spacing = rings && intensity > .65 ? 3 : rings && intensity > .32 ? 4 : 6
@@ -396,10 +397,10 @@ class Section extends THREE.Group {
   }
 }
 
-function sludgeMaterial(noise) {
+function fallMaterial(noise, overhead) {
   return new THREE.ShaderMaterial({
-    uniforms: { clock: uniforms.clock, noiseMap: { value: noise } },
-    side: THREE.DoubleSide,
+    uniforms: { clock: uniforms.clock, noiseMap: { value: noise }, overhead: { value: overhead } },
+    side: THREE.DoubleSide, transparent: true, depthWrite: false,
     vertexShader: `
       varying vec2 flowUV;
       void main() {
@@ -410,30 +411,52 @@ function sludgeMaterial(noise) {
       varying vec2 flowUV;
       uniform float clock;
       uniform sampler2D noiseMap;
+      uniform bool overhead;
       void main() {
         vec2 p = flowUV;
         float flow = texture2D(noiseMap, vec2(p.x * 1.6, p.y * .48 - clock * .8)).r;
         float streak = texture2D(noiseMap, vec2(p.x * 4. + flow * .22, p.y * .27 - clock * 1.1)).r;
         float edge = min(p.x, 1. - p.x);
-        if (edge < .12 * (1. - flow) || streak < .22) discard;
-        vec3 color = mix(vec3(.09,.045,.012), vec3(.24,.34,.035), flow);
-        color += vec3(.36,.33,.09) * smoothstep(.6,.98,streak);
-        color += vec3(.4,.39,.18) * smoothstep(.75,1.,p.y) * flow;
-        gl_FragColor = vec4(color, 1.);
+        float spray = texture2D(noiseMap, vec2(p.x * 14., p.y * .65 - clock * 1.7)).r;
+        float foam = smoothstep(.76, 1., p.y) * (.6 + .4 * spray);
+        float filaments = smoothstep(.42, .85, streak + .24 * spray);
+        float alpha = smoothstep(.01, .19, edge + .16 * (flow - .5)) * (.45 + .5 * filaments);
+        vec3 color = mix(vec3(.025,.018,.008), vec3(.16,.22,.04), flow);
+        color += vec3(.28,.28,.12) * filaments;
+        if (overhead) {
+          color = mix(vec3(.06,.15,.17), vec3(.78,.92,1.), filaments);
+          alpha *= .65 + .35 * spray;
+        }
+        color += vec3(.66,.72,.68) * foam;
+        gl_FragColor = vec4(color, alpha);
         #include <colorspace_fragment>
       }`
   })
 }
 
-function sludgeFall(section, frame, side, m) {
-  const lip = point(frame, side * 2.95, 2.45)
-  section.pipe(m.rust, point(frame, side * 4.35, 2.45), lip, .76)
-  section.grid(m.sludge, 12, 16, (r, c) => {
-    const t = r / 12
+function waterfall(section, frame, side, m, overhead) {
+  const source = overhead ? 3.85 : 2.45
+  const start = overhead ? 1.75 : 2.95
+  const end = overhead ? .9 : 2.1
+  if (overhead) {
+    section.grid(m.dark, 1, 24, (r, c) =>
+      point(frame, side * start + r * .96 * Math.cos(c * tau / 24), source, r * .96 * Math.sin(c * tau / 24)))
+  } else {
+    section.pipe(m.rust, point(frame, side * 4.35, source), point(frame, side * start, source), .76)
+  }
+  section.grid(overhead ? m.cascade : m.sludge, 20, 16, (r, c) => {
+    const t = r / 20
     const across = c / 8 - 1
-    const x = side * (2.95 - .85 * (1 - (1 - t) ** 3) + .17 * across ** 2)
-    return point(frame, x, 2.45 - t * 5.35, across * (.65 + t * .55))
-  }, (r, c) => [c / 16, r / 12])
+    const x = side * (end + (start - end) * (1 - t) ** 3 + .17 * across ** 2)
+    return point(frame, x, source - t * (source - waterLevel + .42), across * (.65 + t * .55))
+  }, (r, c) => [c / 16, r / 20])
+  // A low, spreading sheet of white spray where the flow hits the water.
+  section.grid(m.cascade, 6, 24, (r, c) => {
+    const angle = c * tau / 24
+    const t = r / 6
+    const spread = .5 + t * 1.4
+    return point(frame, side * end + spread * Math.sin(angle), waterLevel + .65 - t * t, spread * Math.cos(angle))
+  }, (r, c) => [c / 24, .76 + r * .04])
 }
 
 function decorate(section, path, start, end, m) {
@@ -443,7 +466,7 @@ function decorate(section, path, start, end, m) {
     const frame = path.frames[i], previous = path.frames[i - 1]
     if (path.route.sludge && (i === 17 || i === 31)) {
       const side = path.route.seed % 2 ? 1 : -1
-      sludgeFall(section, frame, i === 17 ? side : -side, m)
+      waterfall(section, frame, i === 17 ? side : -side, m, i === 17)
     }
     for (const side of [-1, 1]) {
       const a = point(previous, side * (radius * previous.width - .44), 1.36)
@@ -697,8 +720,21 @@ function daylight() {
   return river
 }
 
+function damageSprite() {
+  const canvas = document.createElement('canvas')
+  canvas.width = 256
+  canvas.height = 128
+  const map = new THREE.CanvasTexture(canvas)
+  map.colorSpace = THREE.SRGBColorSpace
+  const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map, depthTest: false, depthWrite: false }))
+  sprite.renderOrder = 5
+  return sprite
+}
+
 export class World {
   sections = new Map()
+  damage = new Map()
+  damagePool = []
   scene = new THREE.Scene()
   camera = new THREE.PerspectiveCamera(84, 1, .035, 115)
 
@@ -713,6 +749,64 @@ export class World {
     this.scene.add(this.droplets)
     this.camera.add(this.tube)
     this.scene.add(this.camera)
+  }
+
+  showDamage(origin, size, percent, award) {
+    const sprite = this.damage.get(origin)?.sprite ?? this.damagePool.pop() ?? damageSprite()
+    const map = sprite.material.map
+    const ctx = map.image.getContext('2d')
+    ctx.clearRect(0, 0, 256, 128)
+    ctx.textAlign = 'center'
+    ctx.lineJoin = 'round'
+    ctx.lineWidth = 9
+    ctx.strokeStyle = '#160808'
+    ctx.fillStyle = '#ff3434'
+    ctx.font = '900 78px Arial'
+    ctx.strokeText(percent, 128, 79)
+    ctx.fillText(percent, 128, 79)
+    if (award) {
+      ctx.fillStyle = '#ffde72'
+      ctx.font = 'bold 38px Arial'
+      ctx.strokeText('+' + award, 128, 119)
+      ctx.fillText('+' + award, 128, 119)
+    }
+    map.needsUpdate = true
+    this.damage.set(origin, { sprite, size, age: 0 })
+    this.scene.add(sprite)
+    this.updateDamage(0)
+  }
+
+  clearDamage() {
+    for (const { sprite } of this.damage.values()) {
+      sprite.removeFromParent()
+      this.damagePool.push(sprite)
+    }
+    this.damage.clear()
+  }
+
+  updateDamage(dt) {
+    if (!this.damage.size) return
+    const eye = this.camera.getWorldPosition(new THREE.Vector3())
+    const facing = this.camera.getWorldQuaternion(new THREE.Quaternion())
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(facing)
+    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(facing)
+    for (const [origin, label] of this.damage) {
+      const { sprite, size } = label
+      label.age += dt
+      if (label.age >= .85) {
+        sprite.removeFromParent()
+        this.damage.delete(origin)
+        this.damagePool.push(sprite)
+        continue
+      }
+      const distance = origin.distanceTo(eye)
+      const width = THREE.MathUtils.clamp(distance * .2, 1.15, 8)
+      const side = right.dot(origin) < right.dot(eye) ? 1 : -1
+      sprite.position.copy(origin).addScaledVector(right, side * (size * .35 + width * .48))
+      sprite.position.addScaledVector(up, size * .18 + label.age * width * .45)
+      sprite.scale.set(width, width * .5, 1)
+      sprite.material.opacity = 1 - THREE.MathUtils.smoothstep(label.age, .55, .85)
+    }
   }
 
   update(ride, time, menu, escapeTime = 0) {
@@ -755,6 +849,7 @@ export class World {
     this.lastTime = time
     const follow = ride.time === 0 || ride.finished ? 1 : 1 - Math.exp(-dt * 34)
     viewRig.quaternion.slerp(new THREE.Quaternion().setFromEuler(view), follow)
+    this.updateDamage(dt)
     this.tube.position.set(0, -1.02, -.17)
     this.tube.rotation.set(this.vrRig ? 0 : .157, 0, -bank * .45 + .018 * Math.sin(time * 2.8))
     this.tube.visible = !menu

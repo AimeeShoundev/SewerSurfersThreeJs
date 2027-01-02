@@ -148,7 +148,7 @@ export class VRMode {
   }
 
   feedback(message, award) {
-    this.message = [message, award ? '+' + award : ''].filter(Boolean).join(' ')
+    this.message = [message, award > 0 ? '+' + award : award < 0 ? '−' + -award : ''].filter(Boolean).join(' ')
     this.messageUntil = performance.now() + 720
   }
 
@@ -158,7 +158,7 @@ export class VRMode {
     const ui = this.ui
     const message = performance.now() < this.messageUntil ? this.message : ''
     const lines = playing
-      ? [ui.score.textContent + '    ' + ui.health.textContent, ui.distance.textContent + '   ' + (ui.combo.hidden ? '' : ui.combo.textContent), message]
+      ? [ui.score.textContent + '    ' + ui.rate.textContent, ui.distance.textContent + '   ' + (ui.combo.hidden ? '' : ui.combo.textContent), message]
       : state === 'upgrade'
         ? [ui.sectorName.textContent, ['Faster board', 'Sharper steering', 'Extra shield'][this.choice], 'Stick to choose · Trigger to confirm']
         : state === 'finished'
@@ -181,7 +181,7 @@ export class VRMode {
     ctx.shadowColor = '#000'
     ctx.shadowBlur = 9
     lines.forEach((line, i) => {
-      ctx.fillStyle = line.includes('%') && playing ? '#ff3939' : i === 0 ? '#d5ff42' : '#fff'
+      ctx.fillStyle = line.includes('−') && playing ? '#ff5050' : i === 0 ? '#d5ff42' : '#fff'
       ctx.font = 'bold ' + (i === 0 ? 62 : 43) + 'px Arial'
       ctx.fillText(line, 384, 85 + 88 * i, 720)
     })

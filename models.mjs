@@ -6,7 +6,20 @@ export async function loadModels() {
   const loader = new GLTFLoader()
   const names = ['roachanimated', 'gun', 'Spider_Distance', 'Spider_Walking', 'Spider_Running',
     'Spider_Idle', 'Spider_Attack', 'Spider_Killed', 'Spider_Dead', 'mouse']
-  const files = await Promise.all(names.map(name => loader.loadAsync('assets/' + name + '.glb')))
+  const [files, gems] = await Promise.all([
+    Promise.all(names.map(name => loader.loadAsync('assets/' + name + '.glb'))),
+    Promise.all([1, 2, 3, 4, 5].map(index => loader.loadAsync('assets/gem-' + index + '.glb')))
+  ])
+  const gemColors = [0xff2336, 0x32ff85, 0x2f99ff, 0xffce3a, 0xd556ff]
+  gems.forEach(({ scene }, index) => {
+    scene.traverse(mesh => {
+      if (!mesh.isMesh) return
+      mesh.geometry.center()
+      mesh.material.color.setHex(gemColors[index])
+      mesh.material.emissive.copy(mesh.material.color).multiplyScalar(.7)
+    })
+    scene.scale.setScalar(4.8)
+  })
   const [roach, pistol, distant, spider] = files
   const clips = Object.fromEntries(files.slice(3, -1).map(file => [file.animations[0].name, file.animations[0]]))
   const mouse = files.at(-1).scene
@@ -56,7 +69,7 @@ export async function loadModels() {
   return {
     roach: roach.scene, center, clip,
     spider: spider.scene, distant: distant.scene, clips,
-    pistol: pistol.scene, mouse
+    pistol: pistol.scene, mouse, gems: gems.map(file => file.scene)
   }
 }
 
@@ -141,10 +154,29 @@ export class AnimatedPest {
       this.action.clampWhenFinished = true
       this.action.timeScale = 4
     }
+    // The GLB instances share materials. Give only the struck animal a flash.
+    this.flash = []
+    this.root.traverse(mesh => {
+      if (!mesh.isMesh) return
+      const original = mesh.material
+      mesh.material = original.clone()
+      mesh.material.color.setHex(0xff1111)
+      mesh.material.emissive.setHex(0xff0707)
+      this.flash.push({ mesh, original })
+    })
+  }
+
+  clearFlash() {
+    for (const { mesh, original } of this.flash ?? []) {
+      mesh.material.dispose()
+      mesh.material = original
+    }
+    this.flash = null
   }
 
   fall(dt) {
     this.age += dt
+    if (this.flash && this.age > .22) this.clearFlash()
     if (this.type === 'spider') {
       if (this.age >= .375) this.play('Dead')
       this.mixer.update(dt)
@@ -157,6 +189,7 @@ export class AnimatedPest {
   }
 
   dispose() {
+    this.clearFlash()
     this.root.removeFromParent()
     this.mixer?.stopAllAction()
     this.root.traverse(mesh => mesh.skeleton?.dispose())

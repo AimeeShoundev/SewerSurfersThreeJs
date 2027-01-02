@@ -3,19 +3,18 @@ import { branchTheme, sectionSeconds, sectors } from './sectors.mjs'
 
 export const radius = 4.6
 export const waterLevel = -2.6
-export const speedMultiplier = 1.6
+export const speedMultiplier = 1.48
 export const runDuration = sectionSeconds * sectors.length
 const { clamp, lerp, smoothstep } = MathUtils
 
-function setCurrent(route, sector, fall) {
+function setCurrent(route, sector, fall, rings) {
   const random = generator(route.seed ^ 0x5a8ce)
-  const roll = random()
-  const calm = route.theme === 'treasure' || route.theme === 'secret' || roll < .23
-  const rough = !calm && roll > .8 - sector * .04
-  route.fall = fall || (!calm && random() < .22 + sector * .025)
+  route.rings = rings
+  route.pace = rings ? 1.26 + sector * .035 : .55
+  route.scoreMult = rings ? 2 : .5
+  route.fall = fall || random() < .22 + sector * .025
   route.sludge = route.fall && (fall || random() < .62)
-  route.pace = calm ? .77 : rough ? 1.12 : .96
-  if (!route.fall && rough && route.length > 115) route.rapids = 38
+  if (rings && !route.fall && route.length > 115 && random() < .36 + sector * .06) route.rapids = 38
 }
 
 export function generator(seed) {
@@ -124,6 +123,7 @@ export class Ride extends EventTarget {
     this.path = new Passage(opening, { center: new Vector3(), yaw: 0, pitch: 0, width: 1 })
     this.next = this.path.successors()
     this.position = this.offset = this.velocity = this.time = this.junctions = 0
+    this.scoredDistance = 0
     this.flowSpeed = 15
     this.choice = -1
     this.committed = -1
@@ -135,10 +135,10 @@ export class Ride extends EventTarget {
     this.shields = 0
     this.shove = 0
     this.shakeUntil = 0
-    this.wipeoutUntil = 0
   }
 
   get distance() { return this.path.start + this.position }
+  get scoreMult() { return this.path.route.scoreMult ?? 1 }
   get rapids() {
     const start = this.path.route.rapids
     return !this.path.fork && this.position >= start && this.position < start + 42
@@ -146,8 +146,7 @@ export class Ride extends EventTarget {
   get boosting() { return this.rapids }
   get speed() {
     const surge = this.boosting ? Math.min(34, this.flowSpeed * 2) : this.flowSpeed
-    const recovery = 1 - .4 * smoothstep(this.wipeoutUntil - this.time, 0, 1)
-    return surge * speedMultiplier * (1 + this.board * .08) * recovery
+    return surge * speedMultiplier * (1 + this.board * .08)
   }
 
   upgrade(name) {
@@ -203,6 +202,9 @@ export class Ride extends EventTarget {
     this.flowSpeed = lerp(this.flowSpeed, desired, 1 - Math.exp(-dt * speedMultiplier * response))
     const remaining = this.path.route.length - this.position
     const step = this.next.length ? this.speed * dt : Math.min(remaining, this.speed * dt)
+    // The frame can straddle a fork. Only the meters in each tunnel earn its rate.
+    const nextRate = this.next[this.lane]?.route.scoreMult ?? 1
+    this.scoredDistance += Math.min(remaining, step) * this.scoreMult + Math.max(0, step - remaining) * nextRate
     this.time += step / this.speed
     this.position += step
 
@@ -238,7 +240,13 @@ export class Ride extends EventTarget {
       const sector = Math.min(sectors.length - 1, Math.floor(this.time / sectionSeconds))
       const fall = sector !== this.sector
       this.sector = sector
-      for (const route of this.path.route.exits) setCurrent(route, sector, fall)
+      const routes = this.path.route.exits
+      const random = generator(this.path.route.seed ^ 0x4ca31)
+      const fastLane = Math.floor(random() * routes.length)
+      routes.forEach((route, index) => {
+        const rings = index === fastLane || (routes.length === 3 && index === (fastLane + 1) % 3 && random() < .5)
+        setCurrent(route, sector, fall, rings)
+      })
     }
     if (fork && this.time < runDuration) {
       this.path.route.exits = [nextFork(this.path.route.seed ^ 0x41a7c, this.junctions)]
